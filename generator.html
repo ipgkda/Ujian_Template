@@ -1,7 +1,8 @@
-<!-- generator.html — Pembina Soalan AI (Gemini) -->
-<!-- VERSON: PEMBINA V2 (multi-jenis sekali gus) -->
-<!-- V2: 4 jenis item serentak, ID berurutan automatik, hasil dipaparkan ikut jenis,
-     setiap jenis butang SALIN sendiri (ke sheet berbeza) -->
+<!-- generator.html — Pembina Soalan AI -->
+<!-- VERSON: PEMBINA V3 (Multi-Penyedia AI) -->
+<!-- V3: pilih penyedia — Gemini / OpenRouter / DeepSeek / Custom (OpenAI-compatible);
+     kalau Gemini gagal, tukar penyedia lain dalam dropdown -->
+<!-- V2: multi-jenis sekali gus, ID berurutan, salin ikut jenis -->
 <!DOCTYPE html>
 <html lang="ms">
 <head>
@@ -42,10 +43,9 @@ th { background:#12141d; color:#ffd166; position:sticky; top:0; }
 .badge.warn { background:rgba(239,71,111,.2); color:#ef476f; }
 .badge.ok { background:rgba(6,214,160,.15); color:#06d6a0; }
 a { color:#ffd166; }
-/* Jadual konfigurasi item */
 .cfgTable { width:100%; border-collapse:collapse; font-size:.85rem; }
 .cfgTable th, .cfgTable td { border:1px solid #2a2e40; padding:10px; }
-.cfgTable th { color:#9aa0b5; font-weight:600; position:static; }
+.cfgTable th { color:#9aa0b5; font-weight:600; }
 .cfgTable input[type=checkbox] { width:16px; height:16px; cursor:pointer; }
 .cfgTable input[type=text] { padding:7px 10px; }
 .cfgTable .idrange { color:#06d6a0; font-size:.75rem; }
@@ -55,28 +55,41 @@ a { color:#ffd166; }
 </head>
 <body>
 <div class="wrap">
-  <h1>🤖 Pembina Soalan AI (Gemini)</h1>
-  <p class="sub">Tanda jenis item + bilangan → tampal nota → Gemini bina SEMUA jenis sekali gus → salin setiap jenis ke sheet masing-masing.</p>
+  <h1>🤖 Pembina Soalan AI</h1>
+  <p class="sub">Pilih penyedia AI (Gemini / OpenRouter / DeepSeek / Custom) → tandakan jenis & bilangan → tampal nota → salin ke sheet.</p>
 
-  <!-- API KEY -->
+  <!-- PENYEDIA -->
   <div class="card">
-    <h2>1. Sambungan Gemini API</h2>
+    <h2>1. Penyedia AI & Kunci</h2>
     <div class="row" style="display:flex; gap:12px; flex-wrap:wrap;">
-      <div style="flex:1; min-width:220px;">
-        <label>Kunci API Gemini</label>
-        <input type="password" id="apiKey" placeholder="AIza...">
-        <div class="hint">Kunci percuma di <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a>. Disimpan dalam pelayar anda sahaja.</div>
-      </div>
-      <div style="width:220px;">
-        <label>Model</label>
-        <select id="model">
-          <option value="gemini-2.0-flash">gemini-2.0-flash (cepat)</option>
-          <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-          <option value="gemini-2.5-pro">gemini-2.5-pro (kualiti tinggi)</option>
+      <div style="width:240px;">
+        <label>Penyedia</label>
+        <select id="provider" onchange="onProviderChange()">
+          <option value="gemini">Google Gemini (AI Studio)</option>
+          <option value="openrouter">OpenRouter (DeepSeek/Qwen/Llama/GPT...)</option>
+          <option value="deepseek">DeepSeek (terus)</option>
+          <option value="custom">Custom (OpenAI-compatible)</option>
         </select>
+        <div class="hint" id="providerHint"></div>
+      </div>
+      <div style="flex:1; min-width:220px;">
+        <label>Kunci API</label>
+        <input type="password" id="apiKey" placeholder="Kunci API penyedia ini">
+        <div class="hint" id="keyHint"></div>
+      </div>
+      <div style="width:240px;">
+        <label>Model</label>
+        <input type="text" id="model" list="modelList" value="gemini-2.0-flash">
+        <datalist id="modelList"></datalist>
+        <div class="hint">Boleh taip model lain secara manual.</div>
       </div>
     </div>
-    <button class="btn secondary" onclick="saveKey()">SIMPAN KUNCI</button>
+    <div id="customUrlBox" class="hidden">
+      <label>URL Asas (OpenAI-compatible, tanpa /chat/completions)</label>
+      <input type="text" id="baseUrl" placeholder="https://api.groq.com/openai/v1">
+      <div class="hint">Contoh: Groq = https://api.groq.com/openai/v1 | Ollama tempatan = http://localhost:11434/v1 | Together = https://api.together.xyz/v1</div>
+    </div>
+    <button class="btn secondary" onclick="saveKey()">SIMPAN KONFIGURASI</button>
     <div id="keyStatus" class="status"></div>
   </div>
 
@@ -101,7 +114,7 @@ a { color:#ffd166; }
         <input type="text" id="idMula" value="1" oninput="updateRanges()">
       </div>
     </div>
-    <div class="hint">ID diberikan secara berurutan merentas jenis mengikut urutan jadual di atas. Pastikan tidak bertindih dengan ID sedia ada dalam sheet.</div>
+    <div class="hint">ID berurutan merentas jenis mengikut urutan jadual. Pastikan tidak bertindih dengan ID sedia ada.</div>
     <div id="jsuWarning" class="status err" style="min-height:0;"></div>
   </div>
 
@@ -113,7 +126,7 @@ a { color:#ffd166; }
     <input type="file" id="fileNota" accept=".txt,.md" style="color:#9aa0b5;">
   </div>
 
-  <button class="btn" id="btnGenerate" onclick="generate()">⚡ BINA SEMUA SOALAN DENGAN GEMINI</button>
+  <button class="btn" id="btnGenerate" onclick="generate()">⚡ BINA SEMUA SOALAN</button>
   <div id="status" class="status"></div>
   <div id="results"></div>
 </div>
@@ -121,17 +134,16 @@ a { color:#ffd166; }
 <script>
 // ================== KONFIG JENIS ITEM ==================
 const TYPES = [
-  { key: 'bs',      label: 'Betul / Salah',                 cols: ['ID','Pernyataan','Jawapan','PILIH'], sheet: 'Soalan BS',        masa: '20-30 saat/item',  enable: true,  bil: 10 },
-  { key: 'fakta',   label: 'Objektif — Aras FAKTA',         cols: ['ID','Soalan','A','B','C','D','Jawapan','Aras','PILIH'], sheet: 'Soalan',    masa: '40-60 saat/item',  enable: true,  bil: 10 },
-  { key: 'kompleks',label: 'Objektif — Aras KOMPLEKS',      cols: ['ID','Soalan','A','B','C','D','Jawapan','Aras','PILIH'], sheet: 'Soalan',    masa: '70-90 saat/item',  enable: true,  bil: 10 },
-  { key: 'gab',     label: 'Aneka Gabungan I-IV',           cols: ['ID','Pernyataan I','Pernyataan II','Pernyataan III','Pernyataan IV','Jawapan'], sheet: 'Soalan Gabungan', masa: '70-90 saat/item', enable: false, bil: 1 }
+  { key: 'bs',      label: 'Betul / Salah',            cols: ['ID','Pernyataan','Jawapan','PILIH'], sheet: 'Soalan BS',        masa: '20-30 saat/item', enable: true,  bil: 10 },
+  { key: 'fakta',   label: 'Objektif — Aras FAKTA',    cols: ['ID','Soalan','A','B','C','D','Jawapan','Aras','PILIH'], sheet: 'Soalan',    masa: '40-60 saat/item', enable: true,  bil: 10 },
+  { key: 'kompleks',label: 'Objektif — Aras KOMPLEKS', cols: ['ID','Soalan','A','B','C','D','Jawapan','Aras','PILIH'], sheet: 'Soalan',    masa: '70-90 saat/item', enable: true,  bil: 10 },
+  { key: 'gab',     label: 'Aneka Gabungan I-IV',      cols: ['ID','Pernyataan I','Pernyataan II','Pernyataan III','Pernyataan IV','Jawapan'], sheet: 'Soalan Gabungan', masa: '70-90 saat/item', enable: false, bil: 1 }
 ];
 
-// Bina jadual konfigurasi
 function buildCfg() {
   const body = document.getElementById('cfgBody');
   body.innerHTML = '';
-  TYPES.forEach((t, idx) => {
+  TYPES.forEach(t => {
     const tr = document.createElement('tr');
     tr.innerHTML =
       '<td style="text-align:center;"><input type="checkbox" id="en_'+t.key+'" '+(t.enable?'checked':'')+' onchange="updateRanges()"></td>' +
@@ -144,7 +156,6 @@ function buildCfg() {
   updateRanges();
 }
 
-// Kira julat ID berurutan merentas jenis
 function getPlan() {
   const idMula = parseInt(document.getElementById('idMula').value, 10) || 1;
   let counter = idMula;
@@ -167,30 +178,135 @@ function updateRanges() {
     const inPlan = plan.find(p => p.type.key === t.key);
     el.textContent = inPlan ? (inPlan.idStart + ' – ' + inPlan.idEnd) : '—';
   });
-  // Amaran JSU: gabungan > 5% jumlah objektif
   const w = document.getElementById('jsuWarning');
   const gab = plan.find(p => p.type.key === 'gab');
   const totalObj = plan.filter(p => p.type.key !== 'gab').reduce((s,p) => s + p.bil, 0);
   if (gab && totalObj > 0) {
     const had = Math.floor(totalObj * 0.05);
-    if (gab.bil > had) {
-      w.textContent = '⚠ Had Buku Panduan (Jadual 5.3): Gabungan ' + gab.bil + ' melebihi 5% daripada ' + totalObj + ' soalan objektif (maksimum ' + had + '). Kuiz akan MENOLAK konfigurasi ini — kurangkan bilangan gabungan atau tambah soalan objektif.';
-    } else {
-      w.textContent = '';
-    }
-  } else {
-    w.textContent = '';
-  }
+    w.textContent = gab.bil > had
+      ? '⚠ Had Buku Panduan (Jadual 5.3): Gabungan ' + gab.bil + ' melebihi 5% daripada ' + totalObj + ' soalan objektif (maksimum ' + had + '). Kuiz akan MENOLAK konfigurasi ini.'
+      : '';
+  } else w.textContent = '';
 }
 
-// ================== KUNCI API ==================
-const keyInput = document.getElementById('apiKey');
-keyInput.value = localStorage.getItem('gemini_key') || '';
+// ================== PENYEDIA AI ==================
+const PROVIDERS = {
+  gemini: {
+    label: 'Google Gemini (AI Studio)',
+    defaultModel: 'gemini-2.0-flash',
+    models: ['gemini-2.0-flash','gemini-2.5-flash','gemini-2.5-pro'],
+    keyHint: 'Kunci mesti bermula AIza... — dapatkan di aistudio.google.com/apikey (tekan "Get API key" → Create API key, BUKAN kunci OAuth "AQ...").',
+    customUrl: false
+  },
+  openrouter: {
+    label: 'OpenRouter (DeepSeek/Qwen/Llama/GPT...)',
+    defaultModel: 'deepseek/deepseek-chat-v3-0324:free',
+    models: ['deepseek/deepseek-chat-v3-0324:free','meta-llama/llama-3.3-70b-instruct:free','google/gemini-2.0-flash-exp:free','qwen/qwen-2.5-72b-instruct'],
+    keyHint: 'Satu kunci, banyak model. Dapatkan di openrouter.ai/keys (bermula sk-or-v1-...). Kunci percuma boleh guna model berlabel :free.',
+    customUrl: false
+  },
+  deepseek: {
+    label: 'DeepSeek (terus)',
+    defaultModel: 'deepseek-chat',
+    models: ['deepseek-chat','deepseek-reasoner'],
+    keyHint: 'Dapatkan di platform.deepseek.com/api_keys (bermula sk-...). Caj mengikut penggunaan (murah).',
+    customUrl: false
+  },
+  custom: {
+    label: 'Custom (OpenAI-compatible)',
+    defaultModel: '',
+    models: [],
+    keyHint: 'Sesuai untuk Groq, Together, Ollama tempatan, GLM, atau mana-mana API serasi OpenAI.',
+    customUrl: true
+  }
+};
+
+function onProviderChange() {
+  const p = document.getElementById('provider').value;
+  const conf = PROVIDERS[p];
+  document.getElementById('keyHint').textContent = conf.keyHint;
+  document.getElementById('providerHint').textContent = conf.label;
+  document.getElementById('model').value = conf.defaultModel || '';
+  document.getElementById('modelList').innerHTML = conf.models.map(m => '<option value="'+m+'">').join('');
+  document.getElementById('customUrlBox').classList.toggle('hidden', !conf.customUrl);
+  const saved = JSON.parse(localStorage.getItem('ai_cfg') || '{}');
+  document.getElementById('apiKey').value = saved['key_'+p] || '';
+  if (conf.customUrl) document.getElementById('baseUrl').value = saved['url_'+p] || '';
+}
+
 function saveKey() {
-  localStorage.setItem('gemini_key', keyInput.value.trim());
+  const p = document.getElementById('provider').value;
+  const saved = JSON.parse(localStorage.getItem('ai_cfg') || '{}');
+  saved['key_'+p] = document.getElementById('apiKey').value.trim();
+  saved['model_'+p] = document.getElementById('model').value.trim();
+  if (PROVIDERS[p].customUrl) saved['url_'+p] = document.getElementById('baseUrl').value.trim();
+  localStorage.setItem('ai_cfg', JSON.stringify(saved));
+  localStorage.setItem('provider', p);
   const s = document.getElementById('keyStatus');
-  s.textContent = keyInput.value.trim() ? '✓ Kunci disimpan dalam pelayar ini.' : 'Kunci dibersihkan.';
+  s.textContent = '✓ Konfigurasi penyedia ' + PROVIDERS[p].label + ' disimpan.';
   s.className = 'status ok';
+}
+
+// Muat konfigurasi tersimpan semasa mula
+(function loadSaved() {
+  const p = localStorage.getItem('provider') || 'gemini';
+  document.getElementById('provider').value = p;
+  onProviderChange();
+  const saved = JSON.parse(localStorage.getItem('ai_cfg') || '{}');
+  if (saved['model_'+p]) document.getElementById('model').value = saved['model_'+p];
+})();
+
+// ================== PANGGILAN AI (multi-penyedia) ==================
+async function callAI(prompt) {
+  const p = document.getElementById('provider').value;
+  const key = document.getElementById('apiKey').value.trim();
+  const model = document.getElementById('model').value.trim();
+  if (!key) throw new Error('Kunci API belum diisi.');
+  if (!model) throw new Error('Model belum diisi.');
+
+  if (p === 'gemini') {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + key, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.7, maxOutputTokens: 8192 }
+      })
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
+    return ((data.candidates && data.candidates[0] && data.candidates[0].content &&
+             data.candidates[0].content.parts.map(x => x.text).join('')) || '');
+  }
+
+  // OpenAI-compatible: OpenRouter / DeepSeek / Custom
+  let baseUrl;
+  if (p === 'openrouter') baseUrl = 'https://openrouter.ai/api/v1';
+  else if (p === 'deepseek') baseUrl = 'https://api.deepseek.com/v1';
+  else {
+    baseUrl = document.getElementById('baseUrl').value.trim().replace(/\/+$/, '');
+    if (!baseUrl) throw new Error('URL Asas belum diisi untuk penyedia Custom.');
+  }
+
+  const headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key };
+  if (p === 'openrouter') headers['HTTP-Referer'] = location.origin;
+
+  const res = await fetch(baseUrl + '/chat/completions', {
+    method: 'POST',
+    headers: headers,
+    body: JSON.stringify({
+      model: model,
+      messages: [
+        { role: 'system', content: 'Anda pembina item pentaksiran yang patuh format output 100% tanpa huraian tambahan.' },
+        { role: 'user', content: prompt }
+      ],
+      temperature: 0.7,
+      max_tokens: 8192
+    })
+  });
+  const data = await res.json();
+  if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
+  return (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
 }
 
 // ================== PROMPT TEMPLATE ==================
@@ -247,13 +363,10 @@ function buildPrompt(type, bil, idStart, idEnd, nota) {
 }
 
 // ================== JANA (SELARI) ==================
-let results = {}; // key -> { cols, rows, warnings }
+let results = {};
 
 async function generate() {
-  const apiKey = keyInput.value.trim();
   const s = document.getElementById('status');
-  if (!apiKey) { s.textContent = 'Masukkan Kunci API Gemini dahulu.'; s.className = 'status err'; return; }
-
   let nota = document.getElementById('nota').value.trim();
   const file = document.getElementById('fileNota').files[0];
   if (file) nota = (nota ? nota + '\n\n' : '') + await file.text();
@@ -262,58 +375,48 @@ async function generate() {
   const plan = getPlan();
   if (plan.length === 0) { s.textContent = 'Pilih sekurang-kurangnya satu jenis item dengan bilangan > 0.'; s.className = 'status err'; return; }
 
-  const model = document.getElementById('model').value;
   const btn = document.getElementById('btnGenerate');
   btn.disabled = true;
   document.getElementById('results').innerHTML = '';
   results = {};
 
-  s.textContent = '⏳ Menghantar ' + plan.length + ' permintaan ke Gemini secara selari...';
+  const providerName = PROVIDERS[document.getElementById('provider').value].label;
+  s.textContent = '⏳ Menghantar ' + plan.length + ' permintaan ke ' + providerName + ' secara selari...';
   s.className = 'status';
 
   const tasks = plan.map(p => {
     const prompt = buildPrompt(p.type, p.bil, p.idStart, p.idEnd, nota);
-    return callGemini(apiKey, model, prompt).then(text => ({ plan: p, text: text }));
+    return callAI(prompt).then(text => ({ plan: p, text: text }))
+      .catch(err => ({ plan: p, error: err.message }));
   });
 
   const outcomes = await Promise.allSettled(tasks);
-  let totalOk = 0, totalFail = 0;
-  const allWarnings = [];
+  let totalOk = 0; const failures = []; const allWarnings = [];
 
   outcomes.forEach(out => {
-    if (out.status !== 'fulfilled') { totalFail++; return; }
-    const { plan: p, text } = out.value;
-    const parsed = parseRows(text, p.type, p.bil);
-    results[p.type.key] = parsed;
-    if (parsed.rows.length > 0) totalOk += parsed.rows.length; else totalFail++;
-    parsed.warnings.forEach(wmsg => allWarnings.push('[' + p.type.label + '] ' + wmsg));
-    renderTypeCard(p.type, parsed);
+    const val = out.status === 'fulfilled' ? out.value : { plan: { type: { key: '?', label: '?' } }, error: 'Gagal sambungan' };
+    if (val.error) {
+      failures.push('[' + val.plan.type.label + '] ' + val.error);
+      return;
+    }
+    const parsed = parseRows(val.text, val.plan.type, val.plan.bil);
+    results[val.plan.type.key] = parsed;
+    if (parsed.rows.length > 0) totalOk += parsed.rows.length;
+    else failures.push('[' + val.plan.type.label + '] Format tidak sah');
+    parsed.warnings.forEach(wmsg => allWarnings.push('[' + val.plan.type.label + '] ' + wmsg));
+    renderTypeCard(val.plan.type, parsed);
   });
 
   if (totalOk > 0) {
-    s.textContent = '✓ Siap: ' + totalOk + ' item diterima' + (totalFail ? ' | ' + totalFail + ' jenis gagal — cuba jana semula jenis itu' : '') +
-      (allWarnings.length ? '\n' + allWarnings.join('\n') : '');
-    s.className = 'status ' + (totalFail ? 'err' : 'ok');
+    s.textContent = '✓ Siap: ' + totalOk + ' item diterima' +
+      (failures.length ? '\n❌ GAGAL:\n' + failures.join('\n') : '') +
+      (allWarnings.length ? '\n⚠ ' + allWarnings.join('\n⚠ ') : '');
+    s.className = 'status ' + (failures.length ? 'err' : 'ok');
   } else {
-    s.textContent = '❌ Semua permintaan gagal. Semak kunci API, kuota, atau cuba model lain (gemini-2.5-pro).';
+    s.textContent = '❌ Semua permintaan gagal.\n' + failures.join('\n') + '\n\nTips: semak format kunci API (Gemini mesti AIza...), kuota percuma, atau tukar penyedia di dropdown atas.';
     s.className = 'status err';
   }
   btn.disabled = false;
-}
-
-async function callGemini(apiKey, model, prompt) {
-  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + apiKey, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.7, maxOutputTokens: 8192 }
-    })
-  });
-  const data = await res.json();
-  if (data.error) throw new Error(data.error.message || 'Ralat API');
-  return ((data.candidates && data.candidates[0] && data.candidates[0].content &&
-           data.candidates[0].content.parts.map(p => p.text).join('')) || '');
 }
 
 // ================== PARSE & PAPAR ==================
@@ -332,18 +435,15 @@ function parseRows(text, type, expected) {
     rows.push(cells);
   });
 
-  // Semakan kualiti ikut jenis
   if (type.key === 'bs') {
     const salah = rows.filter(r => !['BETUL','SALAH'].includes(r[2].toUpperCase()));
     if (salah.length) warnings.push(salah.length + ' baris Jawapan bukan BETUL/SALAH.');
-    if (rows.length && rows.length !== expected) warnings.push('Diterima ' + rows.length + ', diarahkan ' + expected + '.');
   } else if (type.key === 'gab') {
     const dist = {}; rows.forEach(r => dist[r[5]] = (dist[r[5]]||0)+1);
-    const keys = Object.keys(dist);
-    if (rows.length > 1 && keys.length < Math.min(4, rows.length)) warnings.push('Kunci gabungan tidak pelbagai (Jadual 5.3 item 6).');
+    if (rows.length > 1 && Object.keys(dist).length < Math.min(4, rows.length)) warnings.push('Kunci gabungan tidak pelbagai (Jadual 5.3 item 6).');
   } else {
     const dist = {}; rows.forEach(r => dist[r[6]] = (dist[r[6]]||0)+1);
-    if (rows.length && Object.values(dist).some(v => v > Math.ceil(rows.length/2))) warnings.push('Sebaran kunci tidak seimbang — pertimbangkan jana semula (Jadual 5.3 item 6).');
+    if (rows.length && Object.values(dist).some(v => v > Math.ceil(rows.length/2))) warnings.push('Sebaran kunci tidak seimbang (Jadual 5.3 item 6).');
     const salahAras = rows.filter(r => r[7].toUpperCase() !== (type.key === 'fakta' ? 'FAKTA' : 'KOMPLEKS'));
     if (salahAras.length) warnings.push(salahAras.length + ' baris Aras tidak sepadan.');
   }
