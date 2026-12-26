@@ -1,5 +1,7 @@
 <!-- index.html — Sistem Kuiz Online -->
-<!-- VERSI: V14 (Ikut Buku Panduan Pentaksiran IPG 2026) -->
+<!-- VERSI: V14.1 (V14 diperbaiki — fail GitHub asal TERPOTONG di tengah renderQ) -->
+<!-- V14.1: lengkapkan baki fungsi (renderQ, updatePallete, move, keselamatan,
+     submitQuiz, showResult) — JavaScript kini lengkap dan boleh jalan -->
 <!-- V14: 4 jenis item (BS, fakta, kompleks, gabungan), pemarkahan dikotomi 1/0,
      masa ikut Jadual 5.5, elemen I-IV untuk aneka gabungan -->
 <!DOCTYPE html>
@@ -411,4 +413,181 @@ function renderQ() {
   if (q.jenis === 'bs') {
     typeEl.innerHTML = '<b>[BETUL / SALAH]</b> — Tentukan ketepatan pernyataan berikut.';
   } else if (q.jenis === 'gab') {
-    typeEl.innerHTML = '<b>[ANEKA GABUNGAN]</b> — Baca keempat-empat pernyataan, kemudian pilih gabungan yang BET
+    typeEl.innerHTML = '<b>[ANEKA GABUNGAN]</b> — Baca keempat-empat pernyataan, kemudian pilih gabungan yang BETUL.';
+  } else if (q.aras === 'KOMPLEKS') {
+    typeEl.innerHTML = '<b>[OBJEKTIF — ARAH KOMPLEKS]</b> — Analisis situasi dan pilih jawapan terbaik.';
+  } else {
+    typeEl.innerHTML = '<b>[OBJEKTIF — ARAH FAKTA]</b> — Pilih satu jawapan yang betul.';
+  }
+
+  // Elemen I-IV untuk aneka gabungan
+  const elemsWrap = document.getElementById('elemsWrap');
+  elemsWrap.innerHTML = '';
+  if (q.jenis === 'gab' && q.elems) {
+    const box = document.createElement('div');
+    box.className = 'elemsList';
+    ['I','II','III','IV'].forEach((romawi, idx) => {
+      const div = document.createElement('div');
+      div.innerHTML = '<b>' + romawi + '.</b> ';
+      div.appendChild(document.createTextNode(q.elems[idx]));
+      box.appendChild(div);
+    });
+    elemsWrap.appendChild(box);
+  }
+
+  const wrap = document.getElementById('optWrap');
+  wrap.innerHTML = '';
+  const keys = Object.keys(q.options).filter(k => q.options[k]);
+  const order = cfg.Shuffle_Pilihan === false ? keys : shuffleKeys(keys);
+  order.forEach(k => {
+    const btn = document.createElement('button');
+    let extraCls = '';
+    if (q.jenis === 'bs') extraCls = (k === 'A' ? ' bs-true' : ' bs-false');
+    btn.className = 'opt' + (answers[q.id] === k ? ' selected' : '') + extraCls;
+    const label = q.jenis === 'bs' ? '' : '<b>' + k + '.</b> ';
+    btn.innerHTML = label;
+    btn.appendChild(document.createTextNode(q.options[k]));
+    btn.onclick = () => { answers[q.id] = k; renderQ(); updatePallete(); };
+    wrap.appendChild(btn);
+  });
+
+  document.getElementById('btnPrev').disabled = current === 0;
+  document.getElementById('btnNext').textContent = current === questions.length-1 ? '✓ HANTAR KUIZ' : 'SETERUS ▶';
+  document.getElementById('progressFill').style.width = ((current+1)/questions.length*100) + '%';
+  updatePallete();
+}
+
+function updatePallete() {
+  questions.forEach((q,i) => {
+    const b = document.getElementById('pbtn'+i);
+    if (!b) return;
+    b.className = 'p-btn' + (q.jenis === 'gab' ? ' gab' : '') +
+                  (answers[q.id] ? ' answered' : '') +
+                  (i === current ? ' current' : '');
+  });
+}
+
+function move(dir) {
+  if (dir === 1 && current === questions.length-1) {
+    const unanswered = questions.filter(q => !answers[q.id]).length;
+    if (unanswered > 0 && !confirm(unanswered + ' soalan belum dijawab. Hantar kuiz sekarang?')) return;
+    submitQuiz(false);
+    return;
+  }
+  current = Math.min(Math.max(current + dir, 0), questions.length-1);
+  renderQ();
+}
+
+// ==================== KESELAMATAN ====================
+
+function registerViolation(msg) {
+  if (!quizActive) return;
+  violationCount++;
+  beep(3, 880);
+  const badge = document.getElementById('violBadge');
+  badge.classList.remove('hidden');
+  badge.textContent = '⚠ ' + violationCount;
+  const w = document.getElementById('violationWarning');
+  w.textContent = '⚠ PERINGATAN ' + violationCount + ': ' + msg;
+  w.classList.add('show');
+  setTimeout(() => w.classList.remove('show'), 2500);
+  const max = parseInt(cfg.Max_Pelanggaran, 10) || 0;
+  if (max > 0 && violationCount >= max) {
+    alert('Pelanggaran telah mencapai had (' + max + '). Kuiz anda akan dihantar automatik.');
+    submitQuiz(true);
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (quizActive && document.hidden) registerViolation('Meninggalkan skrin kuiz tidak dibenarkan!');
+});
+
+document.addEventListener('fullscreenchange', () => {
+  if (!quizActive) return;
+  if (!document.fullscreenElement && cfg.Fullscreen) {
+    registerViolation('Keluar dari mod fullscreen!');
+    document.documentElement.requestFullscreen().catch(() => {});
+  }
+});
+
+document.addEventListener('contextmenu', e => { if (quizActive) e.preventDefault(); });
+document.addEventListener('copy',  e => { if (quizActive) e.preventDefault(); });
+document.addEventListener('cut',   e => { if (quizActive) e.preventDefault(); });
+document.addEventListener('paste', e => { if (quizActive) e.preventDefault(); });
+document.addEventListener('selectstart', e => { if (quizActive) e.preventDefault(); });
+document.addEventListener('dragstart',   e => { if (quizActive) e.preventDefault(); });
+
+document.addEventListener('keydown', e => {
+  if (!quizActive) return;
+  const k = e.key.toUpperCase();
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (e.key === 'F5' || e.key === 'F12' || (ctrl && e.shiftKey && ['I','J','C'].includes(k))) {
+    e.preventDefault(); registerViolation('Butiran papan kekunci dilarang!'); return;
+  }
+  if (e.key === 'PrintScreen') {
+    if (navigator.clipboard) navigator.clipboard.writeText('').catch(() => {});
+    registerViolation('Tangkapan skrin dilarang!'); return;
+  }
+  if (ctrl && ['C','X','V','A','P','S','U','R'].includes(k)) {
+    e.preventDefault(); registerViolation('Shortcut dilarang semasa kuiz!'); return;
+  }
+});
+
+setInterval(() => {
+  if (!quizActive) return;
+  const now = Date.now();
+  if (now < devtoolsCooldown) return;
+  const wGap = window.outerWidth - window.innerWidth;
+  const hGap = window.outerHeight - window.innerHeight;
+  if (wGap > 200 || hGap > 200) {
+    devtoolsCooldown = now + 8000;
+    registerViolation('Alat pembangun (DevTools) dikesan!');
+  }
+}, 1000);
+
+window.addEventListener('beforeunload', e => {
+  if (quizActive) { e.preventDefault(); e.returnValue = ''; }
+});
+// ======================================================
+
+function submitQuiz(auto) {
+  quizActive = false;
+  clearInterval(timerInt); clearInterval(heartbeatInt);
+  stopCamera();
+  document.body.classList.remove('no-select');
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (!auto && !confirm('Hantar kuiz dan lihat keputusan?')) { quizActive = true; return; }
+  show('screenLoading');
+  document.getElementById('loadingText').textContent = 'Menyerahkan jawapan...';
+  serverCall({ action:'submit', no_kp:student.no_kp, nama:student.nama, kelas:student.kelas, answers:answers, violation_count:violationCount }, res => {
+    if (res.status === 'success') showResult(res);
+    else { show('screenQuiz'); quizActive = true; alert('Ralat menghantar: ' + (res.message||'')); }
+  });
+}
+
+function showResult(res) {
+  document.getElementById('resultName').textContent = student.nama;
+  document.getElementById('scoreBig').textContent = res.percent + '%';
+  document.getElementById('scoreText').textContent = res.score + ' / ' + res.total;
+  document.getElementById('scoreWeight').textContent = (res.weightage || 0) + ' / ' + (res.wajaranPenuh || 30);
+  document.getElementById('scoreViol').textContent = violationCount;
+  const list = document.getElementById('reviewList');
+  list.innerHTML = '<div class="score-row"><span>Soalan</span><b>Jawapan</b></div>';
+  questions.forEach(q => {
+    const my = answers[q.id] || '-', sk = res.skema[q.id] || '-';
+    const ok = String(my).toUpperCase() === String(sk).toUpperCase();
+    const row = document.createElement('div');
+    row.className = 'score-row';
+    row.style.color = ok ? '#06d6a0' : '#ef476f';
+    const qid = q.id.replace(/^[a-z]+_/, '');
+    const label = q.jenis === 'bs' ? ('BS' + qid) : (q.jenis === 'gab' ? ('GAB' + qid) : ('Q' + qid));
+    const myText = q.jenis === 'bs' ? (my === 'A' ? 'BETUL' : 'SALAH') : my;
+    const skText = q.jenis === 'bs' ? (sk === 'A' ? 'BETUL' : 'SALAH') : sk;
+    row.innerHTML = '<span style="margin-right:10px;">' + label + '</span><b>' + myText + ' / ' + skText + (ok ? ' ✓' : ' ✗') + '</b>';
+    list.appendChild(row);
+  });
+  show('screenResult');
+}
+</script>
+</body>
+</html>
