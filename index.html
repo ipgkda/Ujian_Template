@@ -1,14 +1,13 @@
 <!-- index.html — Sistem Kuiz Online -->
-<!-- VERSI: V11 (Keselamatan Penuh) -->
-<!-- V11: blok copy/paste/right-click/shortcut, kesan fullscreen-exit & DevTools,
-     auto-submit pelanggaran, timer server (heartbeat), sesi satu peranti,
-     shuffle pilihan A-D, log User-Agent, amaran beforeunload -->
+<!-- VERSI: V12 (V11 Keselamatan Penuh + Kamera/Pantauan Muka) -->
+<!-- V12: webcam aktif, snapshot ke Drive, face detection (tiada muka / banyak muka) -->
 <!DOCTYPE html>
 <html lang="ms">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Kuiz Online</title>
+<script src="https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@master/dist/face-api.min.js"></script>
 <style>
 * { margin:0; padding:0; box-sizing:border-box; font-family:'Segoe UI',Arial,sans-serif; }
 body { background:#12141d; color:#e8e9ef; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; }
@@ -55,9 +54,16 @@ input[type=text]:focus { border-color:#ffd166; }
 #violationWarning.show { transform:translateY(0); }
 .no-select { user-select:none; -webkit-user-select:none; -moz-user-select:none; -ms-user-select:none; }
 
+/* Kamera */
+#camWrap { position:fixed; bottom:12px; right:12px; z-index:500; border:2px solid #ffd166; border-radius:10px; overflow:hidden; box-shadow:0 6px 20px rgba(0,0,0,.6); }
+#camView { width:160px; height:120px; object-fit:cover; display:block; transform:scaleX(-1); }
+#camStatus { position:absolute; bottom:0; left:0; right:0; background:rgba(0,0,0,.6); color:#fff; font-size:.65rem; text-align:center; padding:2px; }
+#camWrap.ok { border-color:#06d6a0; }
+#camWrap.bad { border-color:#ef476f; }
+
 #honorBox { background:#12141d; border:1px solid #333954; border-radius:10px; padding:16px; text-align:left; font-size:.9rem; color:#9aa0b5; line-height:1.6; margin-top:14px; }
 #honorBox label { display:flex; gap:10px; align-items:flex-start; color:#e8e9ef; cursor:pointer; margin:0; }
-@media (max-width:520px){ .card{padding:20px;} .q-text{font-size:1rem;} }
+@media (max-width:520px){ .card{padding:20px;} .q-text{font-size:1rem;} #camView{width:110px;height:82px;} }
 </style>
 </head>
 <body>
@@ -85,10 +91,10 @@ input[type=text]:focus { border-color:#ffd166; }
   <h1 id="honorTitle">📋 Pengesahan Integriti</h1>
   <div id="honorBox">
     <label><input type="checkbox" id="honorCheck">
-    <span>Saya mengaku bahawa kuiz ini adalah kerja saya sendiri. Saya tidak akan membuka rujukan luar, berkomunikasi dengan orang lain, menyalin atau merakam soalan, atau meninggalkan skrin kuiz semasa ujian berlangsung. Saya memahami tindakan ini akan menyebabkan kuiz saya dihantar automatik.</span></label>
+    <span>Saya mengaku bahawa kuiz ini adalah kerja saya sendiri. Saya tidak akan membuka rujukan luar, berkomunikasi dengan orang lain, menyalin atau merakam soalan, atau meninggalkan skrin kuiz. Saya bersetuju kamera saya diaktifkan untuk pemantauan integriti semasa ujian. Saya memahami pelanggaran akan menyebabkan kuiz dihantar automatik.</span></label>
   </div>
   <div class="center">
-    <button class="btn" id="btnHonor" onclick="startQuiz()" disabled>MULA KUIZ</button>
+    <button class="btn" id="btnHonor" onclick="beginExam()" disabled>MULA KUIZ</button>
   </div>
 </div>
 
@@ -123,19 +129,26 @@ input[type=text]:focus { border-color:#ffd166; }
   <p class="sub" style="margin-top:16px; text-align:center;">Anda boleh tutup tetingkap ini sekarang.</p>
 </div>
 
+<!-- PAPARAN KAMERA -->
+<div id="camWrap" class="hidden">
+  <video id="camView" muted playsinline></video>
+  <div id="camStatus">📷 Memulakan...</div>
+</div>
+
 <script>
 // ================= KONFIGURASI =================
 const API_URL = "https://script.google.com/macros/s/AKfycbzDDIB0f-Q9G7I8q10_C1-ESpGwELGQqdC7B0h8Q83wf11nNwKyr54_H2AtlMkFOBEP6Q/exec";
 const DEFAULT_SHEET = "https://docs.google.com/spreadsheets/d/1N0vBEqxCFG75nOKkTyJbO0WpdXFxTctyLrlwds3fe4U/edit";
 const SHEET_LINK = new URLSearchParams(location.search).get('sheet') || DEFAULT_SHEET;
 const HEARTBEAT_SEKONDA = 45;
+const FACE_API_WEIGHTS = "https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@master/weights";
 // ===============================================
 
 let student = null, cfg = null, questions = [], answers = {}, current = 0;
-let timerInt = null, heartbeatInt = null, violationCount = 0, quizActive = false;
-let remainingSec = 0, devtoolsCooldown = 0;
+let timerInt = null, heartbeatInt = null, snapInt = null, faceInt = null;
+let violationCount = 0, quizActive = false, remainingSec = 0, devtoolsCooldown = 0;
+let camStream = null, faceReady = false;
 
-// Token sesi unik peranti
 const SESSION_TOKEN = Math.random().toString(36).substring(2) + Date.now().toString(36);
 
 function show(id) {
@@ -170,35 +183,125 @@ function doLogin() {
   document.getElementById('loadingText').textContent = 'Menyemak maklumat pelajar...';
   serverCall({ action:'login', no_kp:ic }, res => {
     document.getElementById('btnLogin').disabled = false;
-    if (res.status === 'error' || res.status === 'fail' || res.status === 'done') {
+    if (res.status !== 'success') {
       show('screenLogin');
       document.getElementById('loginMsg').textContent = res.message || 'No. KP tiada dalam senarai.';
       return;
     }
-    if (res.status === 'success') {
-      student = res;
-      cfg = res.konfig || { Nama_Subej:'Kuiz Online', Durasi_Minit:60, Jumlah_Soalan:50, Auto_Submit:true, Fullscreen:true, Honour_Code:true, Max_Pelanggaran:0, Shuffle_Pilihan:true };
-      document.getElementById('loginTitle').textContent = '🏃 ' + cfg.Nama_Subej;
-      document.title = 'Kuiz - ' + student.nama;
-      remainingSec = res.durasi_detik || cfg.Durasi_Minit * 60;
-      document.getElementById('loadingText').textContent = 'Menyiapkan soalan kuiz...';
-      serverCall({ action:'getQuestions' }, qres => {
-        if (qres.status === 'success') {
-          questions = qres.data;
-          document.getElementById('honorTitle').textContent = '📋 ' + cfg.Nama_Subej + ' — Pengesahan Integriti';
-          if (cfg.Honour_Code) show('screenHonor'); else startQuiz();
-        } else {
-          show('screenLogin');
-          document.getElementById('loginMsg').textContent = 'Gagal memuatkan soalan: ' + (qres.message || '');
-        }
-      });
-    }
+    student = res;
+    cfg = res.konfig || { Nama_Subej:'Kuiz Online', Durasi_Minit:60, Jumlah_Soalan:50, Auto_Submit:true, Fullscreen:true, Honour_Code:true, Max_Pelanggaran:0, Shuffle_Pilihan:true, Camera_Pantau:true, Kamera_Interval_Saat:60, Kamera_Wajib:true, Face_Kesanan:true };
+    document.getElementById('loginTitle').textContent = '🏃 ' + cfg.Nama_Subej;
+    document.title = 'Kuiz - ' + student.nama;
+    remainingSec = res.durasi_detik || cfg.Durasi_Minit * 60;
+    document.getElementById('loadingText').textContent = 'Menyiapkan soalan kuiz...';
+    serverCall({ action:'getQuestions' }, qres => {
+      if (qres.status === 'success') {
+        questions = qres.data;
+        document.getElementById('honorTitle').textContent = '📋 ' + cfg.Nama_Subej + ' — Pengesahan Integriti';
+        if (cfg.Honour_Code) show('screenHonor'); else beginExam();
+      } else {
+        show('screenLogin');
+        document.getElementById('loginMsg').textContent = 'Gagal memuatkan soalan: ' + (qres.message || '');
+      }
+    });
   });
 }
 
 document.getElementById('honorCheck').addEventListener('change', function() {
   document.getElementById('btnHonor').disabled = !this.checked;
 });
+
+// ============ KAMERA (V12) ============
+async function beginExam() {
+  document.getElementById('btnHonor').disabled = true;
+  if (cfg.Camera_Pantau) {
+    document.getElementById('loadingText').textContent = 'Memulakan kamera...';
+    show('screenLoading');
+    const ok = await initCamera();
+    if (!ok) {
+      show('screenHonor');
+      document.getElementById('btnHonor').disabled = false;
+      return;
+    }
+    // muat model face-api (tidak menghalang kuiz jika gagal)
+    if (cfg.Face_Kesanan && typeof faceapi !== 'undefined') {
+      try {
+        await faceapi.nets.tinyFaceDetector.loadFromUri(FACE_API_WEIGHTS);
+        faceReady = true;
+      } catch (err) { faceReady = false; }
+    }
+  }
+  startQuiz();
+}
+
+async function initCamera() {
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240, facingMode: 'user' }, audio: false });
+    const video = document.getElementById('camView');
+    video.srcObject = camStream;
+    await video.play();
+    document.getElementById('camWrap').classList.remove('hidden');
+    document.getElementById('camStatus').textContent = '📷 Kamera aktif';
+    return true;
+  } catch (err) {
+    if (cfg.Kamera_Wajib) {
+      alert('Kamera WAJIB untuk kuiz ini. Sila benarkan akses kamera dan cuba lagi.\n\nRalat: ' + err.message);
+      return false;
+    }
+    return true;
+  }
+}
+
+function startSnapshotTimer() {
+  if (!cfg.Camera_Pantau || !camStream) return;
+  snapInt = setInterval(() => {
+    try {
+      const video = document.getElementById('camView');
+      if (!video || video.readyState < 2) return;
+      const canvas = document.createElement('canvas');
+      canvas.width = 320; canvas.height = 240;
+      canvas.getContext('2d').drawImage(video, 0, 0, 320, 240);
+      const b64 = canvas.toDataURL('image/jpeg', 0.5).split(',')[1];
+      serverCall({ action:'camera', no_kp:student.no_kp, nama:student.nama, image:b64 }, () => {});
+    } catch (err) {}
+  }, Math.max(15, cfg.Kamera_Interval_Saat) * 1000);
+}
+
+function startFaceDetection() {
+  if (!cfg.Face_Kesanan || !faceReady || !camStream) return;
+  const options = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.4 });
+  let noFaceStreak = 0;
+  faceInt = setInterval(async () => {
+    if (!quizActive || !camStream) return;
+    try {
+      const video = document.getElementById('camView');
+      if (!video || video.readyState < 2) return;
+      const detections = await faceapi.detectAllFaces(video, options);
+      const wrap = document.getElementById('camWrap');
+      if (detections.length === 0) {
+        noFaceStreak++;
+        wrap.className = 'bad';
+        document.getElementById('camStatus').textContent = '📷 Muka tidak dikesan!';
+        if (noFaceStreak >= 2) registerViolation('Muka anda tidak dikesan oleh kamera!');
+      } else if (detections.length > 1) {
+        wrap.className = 'bad';
+        document.getElementById('camStatus').textContent = '📷 Lebih satu muka dikesan!';
+        registerViolation('Lebih satu muka dikesan oleh kamera!');
+      } else {
+        noFaceStreak = 0;
+        wrap.className = 'ok';
+        document.getElementById('camStatus').textContent = '📷 Muka dikesan ✓';
+      }
+    } catch (err) {}
+  }, 3000);
+}
+
+function stopCamera() {
+  clearInterval(snapInt); clearInterval(faceInt);
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  document.getElementById('camWrap').classList.add('hidden');
+}
+// ======================================
 
 function startQuiz() {
   if (cfg.Fullscreen) {
@@ -215,9 +318,10 @@ function startQuiz() {
   tickTimer();
   timerInt = setInterval(tickTimer, 1000);
   heartbeatInt = setInterval(serverHeartbeat, HEARTBEAT_SEKONDA * 1000);
+  startSnapshotTimer();
+  startFaceDetection();
 }
 
-// Timer lokal + sahkan dengan server setiap 45 saat
 function tickTimer() {
   remainingSec--;
   const m = Math.floor(remainingSec/60), s = remainingSec%60;
@@ -231,15 +335,14 @@ function tickTimer() {
 function serverHeartbeat() {
   serverCall({ action:'heartbeat', no_kp:student.no_kp }, res => {
     if (res.status === 'timeout') { clearInterval(timerInt); submitQuiz(true); return; }
-    if (res.status === 'fail') { // sesi diambil alih
+    if (res.status === 'fail') {
       quizActive = false;
-      clearInterval(timerInt); clearInterval(heartbeatInt);
+      clearInterval(timerInt); clearInterval(heartbeatInt); stopCamera();
       alert('Sesi anda telah diambil alih di peranti lain. Kuiz ini tidak boleh diteruskan di peranti ini.');
       location.reload();
       return;
     }
     if (res.status === 'ok' && res.remaining_sec < remainingSec - HEARTBEAT_SEKONDA * 2) {
-      // Server lebih ketat (jam device dipesatkan) — ikut server
       remainingSec = res.remaining_sec;
     }
   });
@@ -256,7 +359,6 @@ function buildPallete() {
   });
 }
 
-// Shuffle susunan pilihan (kunci asal tetap direkod dalam answers)
 function shuffleKeys() {
   const keys = ['A','B','C','D'];
   for (let i = keys.length-1; i > 0; i--) {
@@ -307,7 +409,7 @@ function move(dir) {
   renderQ();
 }
 
-// ==================== KESELAMATAN V11 ====================
+// ==================== KESELAMATAN ====================
 
 function registerViolation(msg) {
   if (!quizActive) return;
@@ -326,12 +428,10 @@ function registerViolation(msg) {
   }
 }
 
-// 1) Tinggalkan tab / tukar tetingkap
 document.addEventListener('visibilitychange', () => {
   if (quizActive && document.hidden) registerViolation('Meninggalkan skrin kuiz tidak dibenarkan!');
 });
 
-// 2) Keluar fullscreen
 document.addEventListener('fullscreenchange', () => {
   if (!quizActive) return;
   if (!document.fullscreenElement && cfg.Fullscreen) {
@@ -340,7 +440,6 @@ document.addEventListener('fullscreenchange', () => {
   }
 });
 
-// 3) Right-click / copy / cut / paste / selection / drag
 document.addEventListener('contextmenu', e => { if (quizActive) e.preventDefault(); });
 document.addEventListener('copy',  e => { if (quizActive) e.preventDefault(); });
 document.addEventListener('cut',   e => { if (quizActive) e.preventDefault(); });
@@ -348,7 +447,6 @@ document.addEventListener('paste', e => { if (quizActive) e.preventDefault(); })
 document.addEventListener('selectstart', e => { if (quizActive) e.preventDefault(); });
 document.addEventListener('dragstart',   e => { if (quizActive) e.preventDefault(); });
 
-// 4) Shortcut keyboard dilarang
 document.addEventListener('keydown', e => {
   if (!quizActive) return;
   const k = e.key.toUpperCase();
@@ -365,7 +463,6 @@ document.addEventListener('keydown', e => {
   }
 });
 
-// 5) Pengesanan DevTools (perbezaan saiz tetingkap)
 setInterval(() => {
   if (!quizActive) return;
   const now = Date.now();
@@ -378,16 +475,15 @@ setInterval(() => {
   }
 }, 1000);
 
-// 6) Amaran sebelum tutup tab
 window.addEventListener('beforeunload', e => {
   if (quizActive) { e.preventDefault(); e.returnValue = ''; }
 });
-// =========================================================
+// ======================================================
 
 function submitQuiz(auto) {
   quizActive = false;
-  clearInterval(timerInt);
-  clearInterval(heartbeatInt);
+  clearInterval(timerInt); clearInterval(heartbeatInt);
+  stopCamera();
   document.body.classList.remove('no-select');
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if (!auto && !confirm('Hantar kuiz dan lihat keputusan?')) { quizActive = true; return; }
