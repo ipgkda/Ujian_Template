@@ -1,0 +1,288 @@
+<!-- index.html — Sistem Kuiz Online (Template Universal) -->
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kuiz Online</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; font-family:'Segoe UI',Arial,sans-serif; }
+body { background:#12141d; color:#e8e9ef; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; }
+.hidden { display:none !important; }
+.card { background:#1b1e2b; border:1px solid #2a2e40; border-radius:16px; padding:32px; width:100%; max-width:680px; box-shadow:0 10px 40px rgba(0,0,0,.5); }
+.center { text-align:center; }
+h1 { color:#ffd166; font-size:1.6rem; margin-bottom:6px; }
+.sub { color:#9aa0b5; font-size:.9rem; margin-bottom:20px; }
+label { display:block; font-size:.85rem; color:#9aa0b5; margin:14px 0 6px; }
+input[type=text] { width:100%; padding:12px 14px; border-radius:10px; border:1px solid #333954; background:#12141d; color:#fff; font-size:1rem; outline:none; }
+input[type=text]:focus { border-color:#ffd166; }
+.btn { display:inline-block; width:auto; margin-top:18px; padding:12px 28px; border:none; border-radius:10px; background:#ffd166; color:#12141d; font-weight:700; font-size:1rem; cursor:pointer; }
+.btn:hover { filter:brightness(1.08); }
+.btn:disabled { opacity:.5; cursor:not-allowed; }
+.btn.secondary { background:#2a2e40; color:#e8e9ef; }
+.err { color:#ef476f; font-size:.85rem; margin-top:10px; min-height:1em; }
+.spinner { width:44px; height:44px; border:4px solid #2a2e40; border-top-color:#ffd166; border-radius:50%; margin:20px auto; animation:spin .8s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }
+
+#quizTop { display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:8px; }
+#studentInfo { font-size:.85rem; color:#9aa0b5; }
+#timer { background:#ef476f; color:#fff; padding:6px 14px; border-radius:999px; font-weight:700; font-size:.9rem; }
+.q-progress { font-size:.8rem; color:#ffd166; margin-bottom:6px; }
+.progress-track { height:6px; background:#2a2e40; border-radius:3px; margin-bottom:20px; overflow:hidden; }
+.progress-fill { height:100%; background:#ffd166; width:0%; transition:width .3s; }
+.q-text { font-size:1.1rem; line-height:1.6; margin-bottom:20px; white-space:pre-wrap; }
+.opt { display:block; width:100%; text-align:left; padding:14px 16px; margin-bottom:10px; border-radius:10px; border:1px solid #333954; background:#12141d; color:#e8e9ef; cursor:pointer; font-size:.95rem; line-height:1.5; transition:.15s; }
+.opt:hover { border-color:#ffd166; }
+.opt.selected { border-color:#ffd166; background:rgba(255,209,102,.12); font-weight:600; }
+.opt b { color:#ffd166; margin-right:8px; }
+.nav-row { display:flex; gap:12px; margin-top:20px; }
+.nav-btn { width:auto; flex:1; margin-top:0; }
+.p-btn { min-width:34px; padding:6px; border-radius:6px; border:1px solid #333954; background:#12141d; color:#9aa0b5; cursor:pointer; font-size:.75rem; }
+.p-btn.answered { background:#ffd166; color:#12141d; font-weight:700; }
+.p-btn.current { border-color:#ffd166; box-shadow:0 0 0 2px rgba(255,209,102,.4); }
+.pallete { display:flex; flex-wrap:wrap; gap:6px; margin-top:16px; }
+
+.score-big { font-size:3.2rem; font-weight:800; color:#ffd166; text-align:center; }
+.score-row { display:flex; justify-content:space-between; padding:14px 0; border-bottom:1px solid #2a2e40; }
+.score-row b { color:#fff; }
+
+#violationWarning { position:fixed; top:0; left:0; right:0; background:#ef476f; color:#fff; text-align:center; padding:10px; font-weight:600; transform:translateY(-100%); transition:.3s; z-index:999; }
+#violationWarning.show { transform:translateY(0); }
+@media (max-width:520px){ .card{padding:20px;} .q-text{font-size:1rem;} }
+</style>
+</head>
+<body>
+
+<div id="violationWarning">⚠ PERINGATAN: Meninggalkan skrin kuiz tidak dibenarkan!</div>
+
+<!-- SKRIN LOGIN -->
+<div id="screenLogin" class="card">
+  <h1>🏃 Kuiz Online</h1>
+  <p class="sub">Masukkan No. Kad Pengenalan anda untuk memulakan kuiz.</p>
+  <label for="icInput">No. Kad Pengenalan (contoh: 060706-14-2030)</label>
+  <input type="text" id="icInput" maxlength="14" placeholder="XXXXXX-XX-XXXX" autocomplete="off">
+  <div id="loginMsg" class="err"></div>
+  <button class="btn" id="btnLogin" onclick="doLogin()">LOG MASUK</button>
+</div>
+
+<!-- SKRIN LOADING -->
+<div id="screenLoading" class="card center hidden">
+  <div class="spinner"></div>
+  <p id="loadingText">Menyiapkan soalan kuiz...</p>
+</div>
+
+<!-- SKRIN KUIZ -->
+<div id="screenQuiz" class="card hidden">
+  <div id="quizTop">
+    <span id="studentInfo"></span>
+    <span id="timer">⏱ --:--</span>
+  </div>
+  <div class="q-progress"><span id="qNum">1</span> / <span id="qTotal">50</span></div>
+  <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+  <div class="q-text" id="qText"></div>
+  <div id="optWrap"></div>
+  <div class="nav-row">
+    <button class="btn secondary nav-btn" id="btnPrev" onclick="move(-1)">◀ SEBELUM</button>
+    <button class="btn nav-btn" id="btnNext" onclick="move(1)">SETERUS ▶</button>
+  </div>
+  <div class="pallete" id="pallete"></div>
+</div>
+
+<!-- SKRIN KEPUTUSAN -->
+<div id="screenResult" class="card hidden">
+  <h1>✅ Kuiz Selesai!</h1>
+  <p class="sub" id="resultName" style="text-align:center;"></p>
+  <div class="score-big" id="scoreBig"></div>
+  <div class="score-row"><span>Skor:</span><b id="scoreText"></b></div>
+  <div class="score-row"><span>Peratusan:</span><b id="scorePercent"></b></div>
+  <div class="score-row"><span>Markah Wajaran:</span><b id="scoreWeight"></b></div>
+  <div class="score-row"><span>Pelanggaran:</span><b id="scoreViol"></b></div>
+  <div id="reviewList" style="margin-top:18px; max-height:300px; overflow-y:auto;"></div>
+  <p class="sub" style="margin-top:16px; text-align:center;">Anda boleh tutup tetingkap ini sekarang.</p>
+</div>
+
+<script>
+// ================= KONFIGURASI =================
+const API_URL = "https://script.google.com/macros/s/AKfycbzDDIB0f-Q9G7I8q10_C1-ESpGwELGQqdC7B0h8Q83wf11nNwKyr54_H2AtlMkFOBEP6Q/exec";
+const TIME_LIMIT_MIN = 60;
+
+// Sheet default (kuiz Olahraga) — dipakai bila URL tiada ?sheet=
+const DEFAULT_SHEET = "https://docs.google.com/spreadsheets/d/1N0vBEqxCFG75nOKkTyJbO0WpdXFxTctyLrlwds3fe4U/edit";
+
+// Sheet link: dari ?sheet= di URL, kalau tiada guna default
+const SHEET_LINK = new URLSearchParams(location.search).get('sheet') || DEFAULT_SHEET;
+// ===============================================
+
+let student = null, questions = [], answers = {}, current = 0, timerInt = null, violationCount = 0, quizActive = false;
+
+function show(id) {
+  ['screenLogin','screenLoading','screenQuiz','screenResult'].forEach(s => document.getElementById(s).classList.add('hidden'));
+  document.getElementById(id).classList.remove('hidden');
+}
+
+function serverCall(payload, cb) {
+  payload.sheet = SHEET_LINK;
+  fetch(API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(payload),
+    redirect: 'follow'
+  })
+  .then(r => r.json())
+  .then(cb)
+  .catch(err => {
+    show('screenLogin');
+    document.getElementById('loginMsg').textContent = 'Ralat sambungan: ' + err.message;
+    document.getElementById('btnLogin').disabled = false;
+  });
+}
+
+function doLogin() {
+  const ic = document.getElementById('icInput').value.trim();
+  if (!ic) { document.getElementById('loginMsg').textContent = 'Sila masukkan No. KP.'; return; }
+  document.getElementById('btnLogin').disabled = true;
+  show('screenLoading');
+  document.getElementById('loadingText').textContent = 'Menyemak maklumat pelajar...';
+  serverCall({ action:'login', no_kp:ic }, res => {
+    document.getElementById('btnLogin').disabled = false;
+    if (res.status === 'error') {
+      show('screenLogin');
+      document.getElementById('loginMsg').textContent = 'Ralat server: ' + res.message;
+      return;
+    }
+    if (res.status === 'done') {
+      show('screenLogin');
+      document.getElementById('loginMsg').textContent = 'Maaf ' + res.nama + ', anda telah pun mengambil kuiz ini.';
+      return;
+    }
+    if (res.status === 'success') {
+      student = res;
+      document.title = 'Kuiz - ' + student.nama;
+      document.getElementById('loadingText').textContent = 'Menyiapkan soalan kuiz...';
+      serverCall({ action:'getQuestions' }, qres => {
+        if (qres.status === 'success') {
+          questions = qres.data;
+          startQuiz();
+        } else {
+          show('screenLogin');
+          document.getElementById('loginMsg').textContent = 'Gagal memuatkan soalan: ' + (qres.message || '');
+        }
+      });
+    } else {
+      show('screenLogin');
+      document.getElementById('loginMsg').textContent = res.message || 'No. KP tiada dalam senarai.';
+    }
+  });
+}
+
+function startQuiz() {
+  quizActive = true;
+  document.getElementById('studentInfo').textContent = student.nama + ' (' + student.kelas + ')';
+  document.getElementById('qTotal').textContent = questions.length;
+  buildPallete();
+  renderQ();
+  show('screenQuiz');
+  let left = TIME_LIMIT_MIN * 60;
+  timerInt = setInterval(() => {
+    left--;
+    const m = Math.floor(left/60), s = left%60;
+    document.getElementById('timer').textContent = '⏱ ' + String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
+    if (left <= 0) { clearInterval(timerInt); submitQuiz(true); }
+  }, 1000);
+}
+
+function buildPallete() {
+  const p = document.getElementById('pallete');
+  p.innerHTML = '';
+  questions.forEach((q,i) => {
+    const b = document.createElement('button');
+    b.className = 'p-btn'; b.textContent = i+1; b.id = 'pbtn'+i;
+    b.onclick = () => { current = i; renderQ(); };
+    p.appendChild(b);
+  });
+}
+
+function renderQ() {
+  const q = questions[current];
+  document.getElementById('qNum').textContent = current+1;
+  document.getElementById('qText').textContent = q.soalan;
+  const wrap = document.getElementById('optWrap');
+  wrap.innerHTML = '';
+  ['A','B','C','D'].forEach(k => {
+    if (!q.options[k]) return;
+    const btn = document.createElement('button');
+    btn.className = 'opt' + (answers[q.id] === k ? ' selected' : '');
+    btn.innerHTML = '<b>' + k + '.</b> ';
+    btn.appendChild(document.createTextNode(q.options[k]));
+    btn.onclick = () => { answers[q.id] = k; renderQ(); updatePallete(); };
+    wrap.appendChild(btn);
+  });
+  document.getElementById('btnPrev').disabled = current === 0;
+  document.getElementById('btnNext').textContent = current === questions.length-1 ? '✓ HANTAR KUIZ' : 'SETERUS ▶';
+  document.getElementById('progressFill').style.width = ((current+1)/questions.length*100) + '%';
+  updatePallete();
+}
+
+function updatePallete() {
+  questions.forEach((q,i) => {
+    const b = document.getElementById('pbtn'+i);
+    if (!b) return;
+    b.className = 'p-btn' + (answers[q.id] ? ' answered' : '') + (i === current ? ' current' : '');
+  });
+}
+
+function move(dir) {
+  if (dir === 1 && current === questions.length-1) {
+    const unanswered = questions.filter(q => !answers[q.id]).length;
+    if (unanswered > 0 && !confirm(unanswered + ' soalan belum dijawab. Hantar kuiz sekarang?')) return;
+    submitQuiz(false);
+    return;
+  }
+  current = Math.min(Math.max(current + dir, 0), questions.length-1);
+  renderQ();
+}
+
+// Anti-cheat: kesan pelajar meninggalkan tab/skrin
+document.addEventListener('visibilitychange', () => {
+  if (quizActive && document.hidden) {
+    violationCount++;
+    const w = document.getElementById('violationWarning');
+    w.classList.add('show');
+    setTimeout(() => w.classList.remove('show'), 2500);
+  }
+});
+
+function submitQuiz(auto) {
+  quizActive = false;
+  clearInterval(timerInt);
+  if (!auto && !confirm('Hantar kuiz dan lihat keputusan?')) { quizActive = true; return; }
+  show('screenLoading');
+  document.getElementById('loadingText').textContent = 'Menyerahkan jawapan...';
+  serverCall({ action:'submit', no_kp:student.no_kp, nama:student.nama, kelas:student.kelas, answers:answers, violation_count:violationCount }, res => {
+    if (res.status === 'success') showResult(res);
+    else { show('screenQuiz'); quizActive = true; alert('Ralat menghantar: ' + (res.message||'')); }
+  });
+}
+
+function showResult(res) {
+  document.getElementById('resultName').textContent = student.nama;
+  document.getElementById('scoreBig').textContent = res.percent + '%';
+  document.getElementById('scoreText').textContent = res.score + ' / ' + res.total;
+  const weight = (res.score / res.total * 30).toFixed(2);
+  document.getElementById('scoreWeight').textContent = weight + ' / 30';
+  document.getElementById('scoreViol').textContent = violationCount;
+  const list = document.getElementById('reviewList');
+  list.innerHTML = '<div class="score-row"><span>Soalan</span><b>Jawapan</b></div>';
+  questions.forEach(q => {
+    const my = answers[q.id] || '-', ok = my === res.skema[q.id];
+    const row = document.createElement('div');
+    row.className = 'score-row';
+    row.style.color = ok ? '#06d6a0' : '#ef476f';
+    row.innerHTML = '<span style="margin-right:10px;">Q' + q.id + '</span><b>' + my + ' / ' + res.skema[q.id] + (ok ? ' ✓' : ' ✗') + '</b>';
+    list.appendChild(row);
+  });
+  show('screenResult');
+}
+</script>
+</body>
+</html>
