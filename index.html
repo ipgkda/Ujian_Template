@@ -1,11 +1,15 @@
 <!-- index.html — Sistem Kuiz Online -->
-<!-- VERSI: V12 (V11 Keselamatan Penuh + Kamera/Pantauan Muka) -->
-<!-- V12: webcam aktif, snapshot ke Drive, face detection (tiada muka / banyak muka) -->
+<!-- VERSI: V12.1 (V12 Kamera + Amaran Bunyi Beep) -->
+<!-- PERUBAHAN V12.1: bunyi beep amaran (muka alih, banyak muka, pelanggaran lain) -->
+<!-- V12: webcam aktif, snapshot ke Drive, face detection -->
 <!DOCTYPE html>
 <html lang="ms">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
 <title>Kuiz Online</title>
 <script src="https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@master/dist/face-api.min.js"></script>
 <style>
@@ -91,7 +95,7 @@ input[type=text]:focus { border-color:#ffd166; }
   <h1 id="honorTitle">📋 Pengesahan Integriti</h1>
   <div id="honorBox">
     <label><input type="checkbox" id="honorCheck">
-    <span>Saya mengaku bahawa kuiz ini adalah kerja saya sendiri. Saya tidak akan membuka rujukan luar, berkomunikasi dengan orang lain, menyalin atau merakam soalan, atau meninggalkan skrin kuiz. Saya bersetuju kamera saya diaktifkan untuk pemantauan integriti semasa ujian. Saya memahami pelanggaran akan menyebabkan kuiz dihantar automatik.</span></label>
+    <span>Saya mengaku bahawa kuiz ini adalah kerja saya sendiri. Saya tidak akan membuka rujukan luar, berkomunikasi dengan orang lain, menyalin atau merakam soalan, atau meninggalkan skrin kuiz. Saya bersetuju kamera saya diaktifkan untuk pemantauan integriti semasa ujian, dan amaran bunyi akan berbunyi sekiranya muka saya meninggalkan skrin. Saya memahami pelanggaran akan menyebabkan kuiz dihantar automatik.</span></label>
   </div>
   <div class="center">
     <button class="btn" id="btnHonor" onclick="beginExam()" disabled>MULA KUIZ</button>
@@ -211,6 +215,29 @@ document.getElementById('honorCheck').addEventListener('change', function() {
   document.getElementById('btnHonor').disabled = !this.checked;
 });
 
+// ============ BUNYI AMARAN (V12.1) ============
+let audioCtx = null;
+
+function beep(times = 3, freq = 880, duration = 0.3) {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    for (let i = 0; i < times; i++) {
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = 'square';
+      o.frequency.value = freq;
+      o.connect(g); g.connect(audioCtx.destination);
+      const t0 = audioCtx.currentTime + i * (duration + 0.12);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.exponentialRampToValueAtTime(0.45, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + duration);
+      o.start(t0); o.stop(t0 + duration);
+    }
+  } catch (err) {}
+}
+// ==============================================
+
 // ============ KAMERA (V12) ============
 async function beginExam() {
   document.getElementById('btnHonor').disabled = true;
@@ -223,7 +250,6 @@ async function beginExam() {
       document.getElementById('btnHonor').disabled = false;
       return;
     }
-    // muat model face-api (tidak menghalang kuiz jika gagal)
     if (cfg.Face_Kesanan && typeof faceapi !== 'undefined') {
       try {
         await faceapi.nets.tinyFaceDetector.loadFromUri(FACE_API_WEIGHTS);
@@ -282,10 +308,13 @@ function startFaceDetection() {
         noFaceStreak++;
         wrap.className = 'bad';
         document.getElementById('camStatus').textContent = '📷 Muka tidak dikesan!';
-        if (noFaceStreak >= 2) registerViolation('Muka anda tidak dikesan oleh kamera!');
+        // Bunyi AMARAN SEGERA bila muka alih dari skrin (sebelum pelanggaran direkod)
+        beep(2, 660);
+        if (noFaceStreak >= 2) registerViolation('Muka anda tidak dikesan oleh kamera — lihat ke skrin kuiz!');
       } else if (detections.length > 1) {
         wrap.className = 'bad';
         document.getElementById('camStatus').textContent = '📷 Lebih satu muka dikesan!';
+        beep(4, 990);
         registerViolation('Lebih satu muka dikesan oleh kamera!');
       } else {
         noFaceStreak = 0;
@@ -414,6 +443,8 @@ function move(dir) {
 function registerViolation(msg) {
   if (!quizActive) return;
   violationCount++;
+  // Bunyi amaran untuk setiap pelanggaran (nada rendah kuat)
+  beep(3, 880);
   const badge = document.getElementById('violBadge');
   badge.classList.remove('hidden');
   badge.textContent = '⚠ ' + violationCount;
