@@ -1,0 +1,323 @@
+<!-- generator.html — Pembina Soalan AI (Gemini) -->
+<!-- VERSON: PEMBINA V1 -->
+<!-- Arahan prompt terkunci pada template buku panduan & format lajur sheet sistem kuiz -->
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pembina Soalan AI — Kuiz Online</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; font-family:'Segoe UI',Arial,sans-serif; }
+body { background:#12141d; color:#e8e9ef; min-height:100vh; padding:24px; }
+.wrap { max-width:900px; margin:0 auto; }
+h1 { color:#ffd166; font-size:1.5rem; margin-bottom:4px; }
+.sub { color:#9aa0b5; font-size:.9rem; margin-bottom:20px; }
+.card { background:#1b1e2b; border:1px solid #2a2e40; border-radius:14px; padding:22px; margin-bottom:16px; }
+.card h2 { font-size:1rem; color:#ffd166; margin-bottom:12px; }
+label { display:block; font-size:.8rem; color:#9aa0b5; margin:10px 0 5px; }
+input[type=text], input[type=password], select, textarea {
+  width:100%; padding:10px 12px; border-radius:8px; border:1px solid #333954;
+  background:#12141d; color:#fff; font-size:.92rem; outline:none; font-family:inherit;
+}
+input:focus, select:focus, textarea:focus { border-color:#ffd166; }
+textarea { min-height:160px; resize:vertical; line-height:1.6; }
+.row { display:flex; gap:12px; flex-wrap:wrap; }
+.row > div { flex:1; min-width:140px; }
+.btn { display:inline-block; padding:11px 24px; border:none; border-radius:8px;
+  background:#ffd166; color:#12141d; font-weight:700; font-size:.95rem; cursor:pointer; margin-top:14px; }
+.btn:hover { filter:brightness(1.08); }
+.btn:disabled { opacity:.5; cursor:not-allowed; }
+.btn.secondary { background:#2a2e40; color:#e8e9ef; }
+.btn.green { background:#06d6a0; }
+.status { margin-top:12px; font-size:.85rem; min-height:1.2em; }
+.status.err { color:#ef476f; }
+.status.ok { color:#06d6a0; }
+.hint { font-size:.75rem; color:#7a8095; margin-top:4px; line-height:1.5; }
+table { width:100%; border-collapse:collapse; font-size:.8rem; margin-top:14px; }
+th, td { border:1px solid #2a2e40; padding:7px 9px; text-align:left; vertical-align:top; }
+th { background:#12141d; color:#ffd166; position:sticky; top:0; }
+#resultWrap { max-height:420px; overflow:auto; border-radius:8px; }
+.badge { display:inline-block; background:#2a2e40; color:#9aa0b5; border-radius:999px; padding:4px 12px; font-size:.75rem; margin-right:6px; }
+a { color:#ffd166; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🤖 Pembina Soalan AI (Gemini)</h1>
+  <p class="sub">Tampal nota kursus → Gemini bina soalan + jawapan ikut template sistem → salin tampal terus ke Google Sheets.</p>
+
+  <!-- API KEY -->
+  <div class="card">
+    <h2>1. Sambungan Gemini API</h2>
+    <div class="row">
+      <div>
+        <label>Kunci API Gemini</label>
+        <input type="password" id="apiKey" placeholder="AIza...">
+        <div class="hint">Dapatkan kunci percuma di <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a>. Kunci disimpan dalam pelayar anda sahaja.</div>
+      </div>
+      <div style="max-width:220px;">
+        <label>Model</label>
+        <select id="model">
+          <option value="gemini-2.0-flash">gemini-2.0-flash (cepat)</option>
+          <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+          <option value="gemini-2.5-pro">gemini-2.5-pro (kualiti tinggi)</option>
+        </select>
+      </div>
+    </div>
+    <button class="btn secondary" onclick="saveKey()">SIMPAN KUNCI</button>
+    <div id="keyStatus" class="status"></div>
+  </div>
+
+  <!-- KONFIGURASI -->
+  <div class="card">
+    <h2>2. Konfigurasi Item</h2>
+    <div class="row">
+      <div>
+        <label>Jenis Item</label>
+        <select id="jenis" onchange="arasBox()">
+          <option value="bs">Betul / Salah (20-30 saat/item)</option>
+          <option value="fakta">Objektif — Aras FAKTA (40-60 saat/item)</option>
+          <option value="kompleks">Objektif — Aras KOMPLEKS (70-90 saat/item)</option>
+          <option value="gab">Aneka Gabungan I-IV (70-90 saat/item)</option>
+        </select>
+      </div>
+      <div>
+        <label>Bilangan Soalan</label>
+        <input type="text" id="bilangan" value="10">
+      </div>
+      <div>
+        <label>ID Bermula</label>
+        <input type="text" id="idMula" value="1">
+        <div class="hint">Pastikan tidak bertindih dengan ID sedia ada dalam sheet.</div>
+      </div>
+    </div>
+    <div class="hint" style="margin-top:10px;">⚠ Had Buku Panduan (Jadual 5.3): item Aneka Gabungan ≤ 5% daripada jumlah soalan objektif — semak sebelum tampal ke sheet.</div>
+  </div>
+
+  <!-- NOTA -->
+  <div class="card">
+    <h2>3. Nota Kursus / Bahan Rujukan</h2>
+    <textarea id="nota" placeholder="Tampal nota kuliah, slaid, atau bahan rujukan di sini..."></textarea>
+    <label style="margin-top:12px;">Atau muat naik fail nota (.txt / .md)</label>
+    <input type="file" id="fileNota" accept=".txt,.md" style="color:#9aa0b5;">
+  </div>
+
+  <button class="btn" id="btnGenerate" onclick="generate()">⚡ BINA SOALAN DENGAN GEMINI</button>
+  <div id="status" class="status"></div>
+
+  <!-- KEPUTUSAN -->
+  <div class="card hidden" id="resultCard">
+    <h2>4. Keputusan — <span id="resultInfo" class="badge"></span> <span id="resultInfo2" class="badge"></span></h2>
+    <div id="resultWrap">
+      <table id="resultTable"></table>
+    </div>
+    <button class="btn green" onclick="copyTSV()">📋 SALIN (TAMPAL KE GOOGLE SHEETS)</button>
+    <button class="btn secondary" onclick="downloadCSV()">⬇ MUAT TURUN CSV</button>
+    <div class="hint">Selepas salin: buka sheet yang betul → klik sel baris pertama kosong → tampal (Ctrl+V) → lajur auto-isi. Lajur PILIH sudah diisi YA untuk baris baharu; ubah kepada kosong jika mahu kawal secara manual.</div>
+  </div>
+</div>
+
+<script>
+// ====== KUNCI API ======
+const keyInput = document.getElementById('apiKey');
+keyInput.value = localStorage.getItem('gemini_key') || '';
+function saveKey() {
+  localStorage.setItem('gemini_key', keyInput.value.trim());
+  const s = document.getElementById('keyStatus');
+  s.textContent = keyInput.value.trim() ? '✓ Kunci disimpan dalam pelayar ini.' : 'Kunci dibersihkan.';
+  s.className = 'status ok';
+}
+
+// ====== ARAS BOX ======
+function arasBox() {}
+
+// ====== PROMPT TEMPLATE (terkunci pada buku panduan & format sheet) ======
+function buildPrompt(jenis, bil, idMula, nota) {
+  const peraturan = [
+    'Anda ialah PAKAR PENGBINA ITEM PENTAKSIRAN mengikut Buku Panduan Pentaksiran IPG KPM (Kemas Kini Ogos 2026).',
+    'TUGAS: Bina ' + bil + ' item dalam BAHASA MELAYU berdasarkan NOTA kursus yang diberikan di akhir arahan ini.',
+    '',
+    'PERATURAN WAJIB (Buku Panduan Pentaksiran IPG):',
+    '1. Pemarkahan item objektif bersifat DIKOTOMI: satu jawapan muktamad betul (1 markah); jawapan salah 0 markah. Tiada jawapan samar.',
+    '2. Pilihan jawapan: 4 pilihan SAHAJA (A, B, C, D). Pilihan homogen, hampir sama panjang, selari tatabahasa dengan pokok soalan.',
+    '3. TIADA pilihan "Semua di atas" atau "Tiada jawapan yang betul".',
+    '4. Distraktor munasabah dan berfungsi; tiada pembayang jawapan (verbal clues) dalam pilihan atau soalan lain.',
+    '5. Pokok soalan positif, jelas, satu permasalahan; bahasa gramatis mengikut tatabahasa DBP.',
+    '6. Item negatif (KECUALI / BUKAN / PALING): maksimum 1 daripada semua item sahaja (had 5%); jika ada, tulis perkataan negatif dalam HURUF BESAR.',
+    '7. Setiap item uji SATU hasil pembelajaran jelas daripada nota; tiada item berulang.',
+    '8. Sebaran kunci jawapan: sama rata antara A, B, C, D, tanpa pola berurutan.',
+    '9. Kesukaran dan konteks item: berasaskan NOTA sahaja — jangan reka fakta di luar nota.'
+  ];
+
+  let format, contoh, arasText;
+  if (jenis === 'bs') {
+    arasText = 'Item betul/salah menguji kefahaman pernyataan (aras mengingat/memahami).';
+    format = 'ID | Pernyataan | Jawapan | PILIH';
+    contoh = 'CONTOH FORMAT BARIS:\n' + idMula + ' | <pernyataan yang boleh dinilai BETUL atau SALAH> | BETUL | YA';
+  } else if (jenis === 'gab') {
+    arasText = 'Item aneka gabungan menguji aras ANALISIS dan ke atas (Bloom: Menganalisis/Menilai).';
+    format = 'ID | Pernyataan I | Pernyataan II | Pernyataan III | Pernyataan IV | Jawapan';
+    contoh = 'CONTOH FORMAT BARIS:\n' + idMula + ' | <pernyataan pertama> | <pernyataan kedua> | <pernyataan ketiga> | <pernyataan keempat> | C';
+    peraturan.push('10. ANEKA GABUNGAN: tulis EMPAT pernyataan (I, II, III, IV). Jawapan ialah huruf A-D merujuk kombinasi TEPAT: A = I, II dan III; B = I, II dan IV; C = I, III dan IV; D = II, III dan IV. Kedudukan pernyataan BETUL mesti sepadan dengan huruf kombinasi yang dipilih. Kombinasi jawapan sebaran sama rata antara A-D.');
+  } else {
+    const aras = jenis === 'fakta' ? 'FAKTA' : 'KOMPLEKS';
+    arasText = jenis === 'fakta'
+      ? 'Item aras FAKTA menguji aras MENGINGAT dan MEMAHAMI (Bloom tahap 1-2): fakta, istilah, konsep, prinsip dari nota.'
+      : 'Item aras KOMPLEKS menguji aras MENGANALISIS, MENILAI (Bloom tahap 4-5): senario situasi sebenar, analisis kes, perbandingan, penilaian pertimbangan berasaskan nota. Item perlu berstimulus (senario/situasi).';
+    format = 'ID | Soalan | A | B | C | D | Jawapan | Aras | PILIH';
+    contoh = 'CONTOH FORMAT BARIS:\n' + idMula + ' | <pokok soalan> | <pilihan A> | <pilihan B> | <pilihan C> | <pilihan D> | A | ' + aras + ' | YA';
+    peraturan.push('10. Lajur Aras: tulis ' + aras + ' bagi SEMUA item.');
+  }
+  peraturan.push(arasText);
+
+  return peraturan.join('\n') +
+    '\n\nFORMAT OUTPUT (WAJIB PATUH 100%):' +
+    '\n- Keluarkan SAHAJA ' + bil + ' baris data, dipisahkan aksara | (pipe).' +
+    '\n- Format lajur: ' + format +
+    '\n- TANPA tajuk lajur, TANPA penanda markdown (```), TANPA baris kosong, TANPA nombor baris, TANPA huraian tambahan.' +
+    '\n- ID bermula dari ' + idMula + ' dan berturut.' +
+    '\n- Lajur PILIH: tulis YA bagi semua baris.' +
+    '\n- JANGAN guna aksara | di dalam kandungan soalan/pilihan.' +
+    '\n- JANGAN guna pemisah baris baru di dalam mana-mana sel.' +
+    '\n\n' + contoh +
+    '\n\nNOTA KURSUS (sumber kandungan item — JANGAN reka fakta di luar nota):\n"""\n' + nota + '\n"""';
+}
+
+// ====== JANA ======
+async function generate() {
+  const apiKey = keyInput.value.trim();
+  const s = document.getElementById('status');
+  if (!apiKey) { s.textContent = 'Masukkan Kunci API Gemini dahulu.'; s.className = 'status err'; return; }
+
+  const jenis = document.getElementById('jenis').value;
+  const bil = parseInt(document.getElementById('bilangan').value, 10) || 10;
+  const idMula = parseInt(document.getElementById('idMula').value, 10) || 1;
+  const model = document.getElementById('model').value;
+  let nota = document.getElementById('nota').value.trim();
+
+  // Fail nota jika dimuat naik
+  const file = document.getElementById('fileNota').files[0];
+  if (file) {
+    nota = (nota ? nota + '\n\n' : '') + await file.text();
+  }
+  if (nota.length < 30) { s.textContent = 'Nota terlalu pendek — tampal nota kursus yang mencukupi.'; s.className = 'status err'; return; }
+
+  const btn = document.getElementById('btnGenerate');
+  btn.disabled = true;
+  s.textContent = '⏳ Menghantar arahan ke Gemini... (mungkin mengambil masa 15-60 saat)';
+  s.className = 'status';
+
+  const prompt = buildPrompt(jenis, bil, idMula, nota);
+
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + apiKey, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.7, maxOutputTokens: 8192 }
+      })
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error.message || 'Ralat API');
+    const text = (data.candidates && data.candidates[0] && data.candidates[0].content &&
+                  data.candidates[0].content.parts.map(p => p.text).join('')) || '';
+    renderResult(text, jenis);
+  } catch (err) {
+    s.textContent = '❌ Ralat: ' + err.message;
+    s.className = 'status err';
+  }
+  btn.disabled = false;
+}
+
+// ====== PARSE & PAPAR ======
+let parsedRows = [], parsedCols = [];
+
+function renderResult(text, jenis) {
+  // buang code fence jika ada
+  const clean = text.replace(/```[a-z]*\n?/gi, '').trim();
+  const lines = clean.split('\n').map(l => l.trim()).filter(l => l.length > 0 && l.includes('|'));
+  const expectedCols = jenis === 'bs' ? 4 : jenis === 'gab' ? 6 : 9;
+
+  const headers = jenis === 'bs'
+    ? ['ID','Pernyataan','Jawapan','PILIH']
+    : jenis === 'gab'
+    ? ['ID','Pernyataan I','Pernyataan II','Pernyataan III','Pernyataan IV','Jawapan']
+    : ['ID','Soalan','A','B','C','D','Jawapan','Aras','PILIH'];
+
+  parsedRows = []; parsedCols = headers;
+  const warnings = [];
+
+  lines.forEach(line => {
+    const cells = line.split('|').map(c => c.trim());
+    if (cells.length !== expectedCols) {
+      warnings.push('Baris dilepaskan (jumlah lajur ' + cells.length + ' ≠ ' + expectedCols + '): ' + line.substring(0, 50) + '...');
+      return;
+    }
+    parsedRows.push(cells);
+  });
+
+  const s = document.getElementById('status');
+  if (parsedRows.length === 0) {
+    s.textContent = '❌ Gemini tidak memulangkan format yang betul. Cuba lagi atau guna model lain (gemini-2.5-pro).';
+    s.className = 'status err';
+    return;
+  }
+
+  // Semakan ringkas kualiti
+  if (jenis !== 'bs' && jenis !== 'gab') {
+    const kunci = parsedRows.map(r => r[6]);
+    const dist = {};
+    kunci.forEach(k => dist[k] = (dist[k]||0)+1);
+    const uneven = Object.values(dist).some(v => v > Math.ceil(parsedRows.length/2));
+    if (uneven) warnings.push('⚠ Sebaran kunci tidak seimbang — pertimbangkan jana semula (Jadual 5.3 item 6).');
+  }
+  if (jenis === 'bs') {
+    const salah = parsedRows.filter(r => !['BETUL','SALAH'].includes(r[2].toUpperCase()));
+    if (salah.length) warnings.push('⚠ ' + salah.length + ' baris Jawapan bukan BETUL/SALAH.');
+  }
+
+  // Jadual
+  const table = document.getElementById('resultTable');
+  let html = '<thead><tr>' + headers.map(h => '<th>'+h+'</th>').join('') + '</tr></thead><tbody>';
+  parsedRows.forEach(r => { html += '<tr>' + r.map(c => '<td>'+escapeHtml(c)+'</td>').join('') + '</tr>'; });
+  html += '</tbody>';
+  table.innerHTML = html;
+
+  document.getElementById('resultInfo').textContent = parsedRows.length + ' item diterima';
+  document.getElementById('resultInfo2').textContent = warnings.length ? warnings.length + ' amaran' : 'format ✓';
+  document.getElementById('resultCard').classList.remove('hidden');
+
+  s.innerHTML = '✓ Siap.' + (warnings.length ? '<br>' + warnings.map(w => escapeHtml(w)).join('<br>') : '');
+  s.className = 'status ok';
+}
+
+function escapeHtml(t) {
+  return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ====== SALIN / MUAT TURUN ======
+function copyTSV() {
+  const tsv = parsedRows.map(r => r.join('\t')).join('\n');
+  navigator.clipboard.writeText(tsv).then(() => {
+    const s = document.getElementById('status');
+    s.textContent = '📋 Disalin! Buka sheet yang betul → klik sel kosong pertama → tampal (Ctrl+V).';
+    s.className = 'status ok';
+  });
+}
+
+function downloadCSV() {
+  let csv = parsedCols.join(',') + '\n';
+  parsedRows.forEach(r => {
+    csv += r.map(c => '"' + c.replace(/"/g,'""') + '"').join(',') + '\n';
+  });
+  const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'soalan_gemini.csv';
+  a.click();
+}
+</script>
+</body>
+</html>
