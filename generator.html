@@ -1,9 +1,7 @@
 <!-- generator.html — Pembina Soalan AI -->
-<!-- VERSON: PEMBINA V3.1 (Multi-Penyedia + Proksi Apps Script) -->
-<!-- V3.1: kotak proksi Apps Script — elak "Failed to fetch" (CORS) untuk mana-mana penyedia;
-     kunci API transit melalui skrip sendiri, tidak disimpan -->
-<!-- V3: multi-penyedia (Gemini/OpenRouter/DeepSeek/Custom) -->
-<!-- V2: multi-jenis sekali gus, ID berurutan, salin ikut jenis -->
+<!-- VERSON: PEMBINA V3.2 (PINDAH TERUS KE SHEET melalui API + PIN admin) -->
+<!-- V3.2: butang "PINDAH KE SHEET" — tanpa salin tampal; semakan ID bertindih di server -->
+<!-- V3.1: proksi Apps Script; V3: multi-penyedia; V2: multi-jenis -->
 <!DOCTYPE html>
 <html lang="ms">
 <head>
@@ -31,7 +29,7 @@ textarea { min-height:160px; resize:vertical; line-height:1.6; }
 .btn:disabled { opacity:.5; cursor:not-allowed; }
 .btn.secondary { background:#2a2e40; color:#e8e9ef; }
 .btn.green { background:#06d6a0; }
-.btn.small { padding:8px 16px; font-size:.8rem; margin-top:8px; }
+.btn.small { padding:8px 16px; font-size:.8rem; margin-top:8px; margin-right:8px; }
 .status { margin-top:12px; font-size:.85rem; min-height:1.2em; white-space:pre-line; }
 .status.err { color:#ef476f; }
 .status.ok { color:#06d6a0; }
@@ -43,6 +41,7 @@ th { background:#12141d; color:#ffd166; position:sticky; top:0; }
 .badge { display:inline-block; background:#2a2e40; color:#9aa0b5; border-radius:999px; padding:4px 12px; font-size:.75rem; margin-right:6px; }
 .badge.warn { background:rgba(239,71,111,.2); color:#ef476f; }
 .badge.ok { background:rgba(6,214,160,.15); color:#06d6a0; }
+.badge.done { background:rgba(6,214,160,.3); color:#06d6a0; font-weight:700; }
 a { color:#ffd166; }
 .cfgTable { width:100%; border-collapse:collapse; font-size:.85rem; }
 .cfgTable th, .cfgTable td { border:1px solid #2a2e40; padding:10px; }
@@ -61,11 +60,11 @@ a { color:#ffd166; }
 <body>
 <div class="wrap">
   <h1>🤖 Pembina Soalan AI</h1>
-  <p class="sub">Pilih penyedia AI (Gemini / OpenRouter / DeepSeek / Custom) → tandakan jenis & bilangan → tampal nota → salin ke sheet.</p>
+  <p class="sub">Jana soalan ikut template buku panduan → tekan PINDAH TERUS → soalan masuk ke sheet automatik.</p>
 
-  <!-- PENYEDIA -->
+  <!-- PENYEDIA + API + PIN -->
   <div class="card">
-    <h2>1. Penyedia AI & Kunci</h2>
+    <h2>1. Penyedia AI, API & PIN</h2>
     <div class="row" style="display:flex; gap:12px; flex-wrap:wrap;">
       <div style="width:240px;">
         <label>Penyedia</label>
@@ -92,15 +91,17 @@ a { color:#ffd166; }
     <div id="customUrlBox" class="hidden">
       <label>URL Asas (OpenAI-compatible, tanpa /chat/completions)</label>
       <input type="text" id="baseUrl" placeholder="https://api.groq.com/openai/v1">
-      <div class="hint">Contoh: Groq = https://api.groq.com/openai/v1 | Ollama tempatan = http://localhost:11434/v1 | Together = https://api.together.xyz/v1 | Rootsys = https://rootsys.cloud/v1</div>
+      <div class="hint">Contoh: Rootsys = https://rootsys.cloud/v1 (melalui Cloudflare Worker) | Groq = https://api.groq.com/openai/v1</div>
     </div>
     <label class="proxyBox">
-      <input type="checkbox" id="proxyOn" checked onchange="saveKey()">
-      <span>🌐 Lalui Proksi Apps Script — AKTIFKAN jika dapat "Failed to fetch" (elak masalah CORS untuk mana-mana penyedia)</span>
+      <input type="checkbox" id="proxyOn">
+      <span>🌐 Lalui Proksi Apps Script — hanya jika penyedia menyekat CORS dan proksi Cloudflare tidak digunakan</span>
     </label>
     <label>URL API Sistem Kuiz (/exec)</label>
     <input type="text" id="apiUrl" value="https://script.google.com/macros/s/AKfycbzDDIB0f-Q9G7I8q10_C1-ESpGwELGQqdC7B0h8Q83wf11nNwKyr54_H2AtlMkFOBEP6Q/exec">
-    <div class="hint">Proksi memerlukan Code.gs V15.1 (tindakan 'ai') dan deployment versi terkini.</div>
+    <label>PIN Admin (untuk pindah terus ke sheet)</label>
+    <input type="password" id="adminPin" placeholder="PIN yang sama dengan ADMIN_PIN dalam Code.gs">
+    <div class="hint">PIN mesti sepadan dengan ADMIN_PIN dalam Code.gs V15.4. Digunakan untuk perlindungan penulisan bank soalan.</div>
     <button class="btn secondary" onclick="saveKey()">SIMPAN KONFIGURASI</button>
     <div id="keyStatus" class="status"></div>
   </div>
@@ -126,7 +127,7 @@ a { color:#ffd166; }
         <input type="text" id="idMula" value="1" oninput="updateRanges()">
       </div>
     </div>
-    <div class="hint">ID berurutan merentas jenis mengikut urutan jadual. Pastikan tidak bertindih dengan ID sedia ada.</div>
+    <div class="hint">ID berurutan merentas jenis. Pastikan tidak bertindih dengan ID sedia ada — server akan TOLAK jika bertindih.</div>
     <div id="jsuWarning" class="status err" style="min-height:0;"></div>
   </div>
 
@@ -144,7 +145,9 @@ a { color:#ffd166; }
 </div>
 
 <script>
-// ================== KONFIG JENIS ITEM ==================
+// ================== KONFIG ==================
+const API_URL = "https://script.google.com/macros/s/AKfycbzDDIB0f-Q9G7I8q10_C1-ESpGwELGQqdC7B0h8Q83wf11nNwKyr54_H2AtlMkFOBEP6Q/exec";
+
 const TYPES = [
   { key: 'bs',      label: 'Betul / Salah',            cols: ['ID','Pernyataan','Jawapan','PILIH'], sheet: 'Soalan BS',        masa: '20-30 saat/item', enable: true,  bil: 10 },
   { key: 'fakta',   label: 'Objektif — Aras FAKTA',    cols: ['ID','Soalan','A','B','C','D','Jawapan','Aras','PILIH'], sheet: 'Soalan',    masa: '40-60 saat/item', enable: true,  bil: 10 },
@@ -196,39 +199,39 @@ function updateRanges() {
   if (gab && totalObj > 0) {
     const had = Math.floor(totalObj * 0.05);
     w.textContent = gab.bil > had
-      ? '⚠ Had Buku Panduan (Jadual 5.3): Gabungan ' + gab.bil + ' melebihi 5% daripada ' + totalObj + ' soalan objektif (maksimum ' + had + '). Kuiz akan MENOLAK konfigurasi ini.'
+      ? '⚠ Had Buku Panduan (Jadual 5.3): Gabungan ' + gab.bil + ' melebihi 5% daripada ' + totalObj + ' soalan objektif (maksimum ' + had + ').'
       : '';
   } else w.textContent = '';
 }
 
-// ================== PENYEDIA AI ==================
+// ================== PENYEDIA ==================
 const PROVIDERS = {
   gemini: {
     label: 'Google Gemini (AI Studio)',
     defaultModel: 'gemini-2.0-flash',
     models: ['gemini-2.0-flash','gemini-2.5-flash','gemini-2.5-pro'],
-    keyHint: 'Kunci mesti bermula AIza... — dapatkan di aistudio.google.com/apikey (Get API key → Create API key; BUKAN kunci OAuth "AQ...").',
+    keyHint: 'Kunci mesti bermula AIza... — aistudio.google.com/apikey (Get API key; BUKAN kunci OAuth "AQ...").',
     customUrl: false
   },
   openrouter: {
     label: 'OpenRouter (DeepSeek/Qwen/Llama/GPT...)',
     defaultModel: 'deepseek/deepseek-chat-v3-0324:free',
     models: ['deepseek/deepseek-chat-v3-0324:free','meta-llama/llama-3.3-70b-instruct:free','google/gemini-2.0-flash-exp:free','qwen/qwen-2.5-72b-instruct'],
-    keyHint: 'Satu kunci, banyak model. Dapatkan di openrouter.ai/keys (bermula sk-or-v1-...). Model berlabel :free adalah percuma.',
+    keyHint: 'Kunci dari openrouter.ai/keys (sk-or-v1-...). Model :free adalah percuma.',
     customUrl: false
   },
   deepseek: {
     label: 'DeepSeek (terus)',
     defaultModel: 'deepseek-chat',
     models: ['deepseek-chat','deepseek-reasoner'],
-    keyHint: 'Dapatkan di platform.deepseek.com/api_keys (bermula sk-...).',
+    keyHint: 'Kunci dari platform.deepseek.com/api_keys (sk-...).',
     customUrl: false
   },
   custom: {
     label: 'Custom (OpenAI-compatible)',
     defaultModel: '',
     models: [],
-    keyHint: 'Sesuai untuk Rootsys, Groq, Together, Ollama tempatan, GLM, atau mana-mana API serasi OpenAI. Guna PROKSI jika "Failed to fetch".',
+    keyHint: 'Rootsys/Groq/Together/Ollama/GLM. Gunakan Cloudflare Worker atau Proksi Apps Script jika CORS disekat.',
     customUrl: true
   }
 };
@@ -245,7 +248,6 @@ function onProviderChange() {
   document.getElementById('apiKey').value = saved['key_'+p] || '';
   if (conf.customUrl) document.getElementById('baseUrl').value = saved['url_'+p] || '';
   if (saved['model_'+p]) document.getElementById('model').value = saved['model_'+p];
-  if (saved['proxy'] !== undefined) document.getElementById('proxyOn').checked = saved['proxy'];
 }
 
 function saveKey() {
@@ -254,16 +256,15 @@ function saveKey() {
   saved['key_'+p] = document.getElementById('apiKey').value.trim();
   saved['model_'+p] = document.getElementById('model').value.trim();
   if (PROVIDERS[p].customUrl) saved['url_'+p] = document.getElementById('baseUrl').value.trim();
-  saved['proxy'] = document.getElementById('proxyOn').checked;
   localStorage.setItem('ai_cfg', JSON.stringify(saved));
   localStorage.setItem('provider', p);
   localStorage.setItem('api_url', document.getElementById('apiUrl').value.trim());
+  localStorage.setItem('admin_pin', document.getElementById('adminPin').value.trim());
   const s = document.getElementById('keyStatus');
-  s.textContent = '✓ Konfigurasi penyedia ' + PROVIDERS[p].label + ' disimpan.';
+  s.textContent = '✓ Konfigurasi disimpan (penyedia, API, PIN).';
   s.className = 'status ok';
 }
 
-// Muat konfigurasi tersimpan semasa mula
 (function loadSaved() {
   const p = localStorage.getItem('provider') || 'gemini';
   document.getElementById('provider').value = p;
@@ -271,10 +272,12 @@ function saveKey() {
   const saved = JSON.parse(localStorage.getItem('ai_cfg') || '{}');
   const apiUrl = localStorage.getItem('api_url');
   if (apiUrl) document.getElementById('apiUrl').value = apiUrl;
+  const pin = localStorage.getItem('admin_pin');
+  if (pin) document.getElementById('adminPin').value = pin;
   if (saved['proxy'] !== undefined) document.getElementById('proxyOn').checked = saved['proxy'];
 })();
 
-// ================== PANGGILAN AI (multi-penyedia + proksi) ==================
+// ================== PANGGILAN AI ==================
 async function callAI(prompt) {
   const p = document.getElementById('provider').value;
   const key = document.getElementById('apiKey').value.trim();
@@ -282,7 +285,6 @@ async function callAI(prompt) {
   if (!key) throw new Error('Kunci API belum diisi.');
   if (!model) throw new Error('Model belum diisi.');
 
-  // Tentukan URL asas penyedia
   let baseUrl = '';
   if (p === 'gemini') baseUrl = 'https://generativelanguage.googleapis.com/v1beta/openai';
   else if (p === 'openrouter') baseUrl = 'https://openrouter.ai/api/v1';
@@ -292,7 +294,7 @@ async function callAI(prompt) {
     if (!baseUrl) throw new Error('URL Asas belum diisi untuk penyedia Custom.');
   }
 
-  // ===== MOD PROKSI (V3.1): melalui Apps Script — elak CORS =====
+  // Mod proksi Apps Script (pilihan)
   if (document.getElementById('proxyOn').checked) {
     const api = document.getElementById('apiUrl').value.trim();
     if (!api) throw new Error('URL API sistem kuiz belum diisi.');
@@ -307,8 +309,7 @@ async function callAI(prompt) {
     return data.content || '';
   }
 
-  // ===== MOD TERUS (tanpa proksi) =====
-  // Semua penyedia termasuk Gemini digunakan melalui antara muka serasi OpenAI
+  // Mod terus (OpenAI-compatible)
   const headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key };
   if (p === 'openrouter') headers['HTTP-Referer'] = location.origin;
   const res = await fetch(baseUrl + '/chat/completions', {
@@ -401,8 +402,7 @@ async function generate() {
   results = {};
 
   const providerName = PROVIDERS[document.getElementById('provider').value].label;
-  const viaProxy = document.getElementById('proxyOn').checked ? ' (melalui proksi Apps Script)' : '';
-  s.textContent = '⏳ Menghantar ' + plan.length + ' permintaan ke ' + providerName + viaProxy + ' secara selari...';
+  s.textContent = '⏳ Menghantar ' + plan.length + ' permintaan ke ' + providerName + ' secara selari...';
   s.className = 'status';
 
   const tasks = plan.map(p => {
@@ -429,16 +429,56 @@ async function generate() {
   });
 
   if (totalOk > 0) {
-    s.textContent = '✓ Siap: ' + totalOk + ' item diterima' +
+    s.textContent = '✓ Siap: ' + totalOk + ' item diterima. Tekan PINDAH KE SHEET pada setiap jenis.' +
       (failures.length ? '\n❌ GAGAL:\n' + failures.join('\n') : '') +
       (allWarnings.length ? '\n⚠ ' + allWarnings.join('\n⚠ ') : '');
     s.className = 'status ' + (failures.length ? 'err' : 'ok');
   } else {
-    s.textContent = '❌ Semua permintaan gagal.\n' + failures.join('\n') +
-      '\n\nTips: (1) pastikan kotak PROKSI ditanda jika "Failed to fetch"; (2) semak Code.gs V15.1 telah di-Deploy New version; (3) semak kunci API valid.';
+    s.textContent = '❌ Semua permintaan gagal.\n' + failures.join('\n');
     s.className = 'status err';
   }
   btn.disabled = false;
+}
+
+// ================== PINDAH TERUS KE SHEET (V3.2) ==================
+async function pindahKeSheet(key) {
+  const r = results[key];
+  if (!r || r.rows.length === 0) return;
+  const s = document.getElementById('status');
+  const pin = document.getElementById('adminPin').value.trim();
+  if (!pin) { s.textContent = '❌ Isi PIN Admin dahulu (bahagian 1).'; s.className = 'status err'; return; }
+
+  const card = document.getElementById('pindahBtn_' + key);
+  if (card) { card.disabled = true; card.textContent = '⏳ Memindahkan...'; }
+
+  try {
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'tampalSoalan', pin: pin, jenis: key, rows: r.rows }),
+      redirect: 'follow'
+    });
+    const data = await res.json();
+    if (data.status === 'success') {
+      const btn = document.getElementById('pindahBtn_' + key);
+      if (btn) {
+        btn.textContent = '✓ ' + data.inserted + ' ITEM MASUK KE ' + data.sheet.toUpperCase();
+        btn.classList.remove('green');
+        btn.classList.add('secondary');
+        btn.disabled = true;
+      }
+      const badge = document.getElementById('done_' + key);
+      if (badge) badge.classList.remove('hidden');
+      s.textContent = '✓ [' + key.toUpperCase() + '] ' + data.inserted + ' item ditambah ke sheet "' + data.sheet + '".';
+      s.className = 'status ok';
+    } else {
+      throw new Error(data.message || 'Gagal');
+    }
+  } catch (err) {
+    s.textContent = '❌ [' + key.toUpperCase() + '] ' + err.message;
+    s.className = 'status err';
+    if (card) { card.disabled = false; card.textContent = '📋 PINDAH KE SHEET'; }
+  }
 }
 
 // ================== PARSE & PAPAR ==================
@@ -482,13 +522,15 @@ function renderTypeCard(type, parsed) {
     : '<span class="badge ok">format ✓</span>';
   card.innerHTML =
     '<h2>' + type.label + ' <span class="badge">' + parsed.rows.length + ' item</span> ' + warnBadge +
-    ' <span class="badge">→ ' + type.sheet + '</span></h2>' +
+    ' <span class="badge">→ ' + type.sheet + '</span>' +
+    '<span class="badge done hidden" id="done_' + type.key + '">✓ DIMASUKKAN KE SHEET</span></h2>' +
     '<div class="resultWrap"><table><thead><tr>' +
     type.cols.map(h => '<th>'+h+'</th>').join('') +
     '</tr></thead><tbody>' +
     parsed.rows.map(r => '<tr>' + r.map(c => '<td>'+escapeHtml(c)+'</td>').join('') + '</tr>').join('') +
     '</tbody></table></div>' +
-    '<button class="btn green small" onclick="copyTSV(\'' + type.key + '\')">📋 SALIN KE SHEET ' + type.sheet.toUpperCase() + '</button>';
+    '<button class="btn green small" id="pindahBtn_' + type.key + '" onclick="pindahKeSheet(\'' + type.key + '\')">📤 PINDAH TERUS KE SHEET ' + type.sheet.toUpperCase() + '</button>' +
+    '<button class="btn secondary small" onclick="copyTSV(\'' + type.key + '\')">📋 SALIN (sandaran)</button>';
   wrap.appendChild(card);
 }
 
@@ -496,14 +538,14 @@ function escapeHtml(t) {
   return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 
-// ================== SALIN ==================
+// ================== SALIN (sandaran) ==================
 function copyTSV(key) {
   const r = results[key];
   if (!r || r.rows.length === 0) return;
   const tsv = r.rows.map(row => row.join('\t')).join('\n');
   navigator.clipboard.writeText(tsv).then(() => {
     const s = document.getElementById('status');
-    s.textContent = '📋 [' + key.toUpperCase() + '] Disalin! Buka sheet yang betul → klik sel kosong pertama → tampal (Ctrl+V).';
+    s.textContent = '📋 [' + key.toUpperCase() + '] Disalin (sandaran). Tampal di sheet jika perlu.';
     s.className = 'status ok';
   });
 }
