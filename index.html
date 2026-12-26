@@ -1,4 +1,8 @@
-<!-- index.html — Sistem Kuiz Online (Template Universal) -->
+<!-- index.html — Sistem Kuiz Online -->
+<!-- VERSI: V11 (Keselamatan Penuh) -->
+<!-- V11: blok copy/paste/right-click/shortcut, kesan fullscreen-exit & DevTools,
+     auto-submit pelanggaran, timer server (heartbeat), sesi satu peranti,
+     shuffle pilihan A-D, log User-Agent, amaran beforeunload -->
 <!DOCTYPE html>
 <html lang="ms">
 <head>
@@ -27,6 +31,7 @@ input[type=text]:focus { border-color:#ffd166; }
 #quizTop { display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:8px; }
 #studentInfo { font-size:.85rem; color:#9aa0b5; }
 #timer { background:#ef476f; color:#fff; padding:6px 14px; border-radius:999px; font-weight:700; font-size:.9rem; }
+#violBadge { background:#ef476f; color:#fff; padding:6px 12px; border-radius:999px; font-weight:700; font-size:.85rem; }
 .q-progress { font-size:.8rem; color:#ffd166; margin-bottom:6px; }
 .progress-track { height:6px; background:#2a2e40; border-radius:3px; margin-bottom:20px; overflow:hidden; }
 .progress-fill { height:100%; background:#ffd166; width:0%; transition:width .3s; }
@@ -48,6 +53,10 @@ input[type=text]:focus { border-color:#ffd166; }
 
 #violationWarning { position:fixed; top:0; left:0; right:0; background:#ef476f; color:#fff; text-align:center; padding:10px; font-weight:600; transform:translateY(-100%); transition:.3s; z-index:999; }
 #violationWarning.show { transform:translateY(0); }
+.no-select { user-select:none; -webkit-user-select:none; -moz-user-select:none; -ms-user-select:none; }
+
+#honorBox { background:#12141d; border:1px solid #333954; border-radius:10px; padding:16px; text-align:left; font-size:.9rem; color:#9aa0b5; line-height:1.6; margin-top:14px; }
+#honorBox label { display:flex; gap:10px; align-items:flex-start; color:#e8e9ef; cursor:pointer; margin:0; }
 @media (max-width:520px){ .card{padding:20px;} .q-text{font-size:1rem;} }
 </style>
 </head>
@@ -57,7 +66,7 @@ input[type=text]:focus { border-color:#ffd166; }
 
 <!-- SKRIN LOGIN -->
 <div id="screenLogin" class="card">
-  <h1>🏃 Kuiz Online</h1>
+  <h1 id="loginTitle">🏃 Kuiz Online</h1>
   <p class="sub">Masukkan No. Kad Pengenalan anda untuk memulakan kuiz.</p>
   <label for="icInput">No. Kad Pengenalan (contoh: 060706-14-2030)</label>
   <input type="text" id="icInput" maxlength="14" placeholder="XXXXXX-XX-XXXX" autocomplete="off">
@@ -71,10 +80,23 @@ input[type=text]:focus { border-color:#ffd166; }
   <p id="loadingText">Menyiapkan soalan kuiz...</p>
 </div>
 
+<!-- SKRIN HONOUR CODE -->
+<div id="screenHonor" class="card hidden">
+  <h1 id="honorTitle">📋 Pengesahan Integriti</h1>
+  <div id="honorBox">
+    <label><input type="checkbox" id="honorCheck">
+    <span>Saya mengaku bahawa kuiz ini adalah kerja saya sendiri. Saya tidak akan membuka rujukan luar, berkomunikasi dengan orang lain, menyalin atau merakam soalan, atau meninggalkan skrin kuiz semasa ujian berlangsung. Saya memahami tindakan ini akan menyebabkan kuiz saya dihantar automatik.</span></label>
+  </div>
+  <div class="center">
+    <button class="btn" id="btnHonor" onclick="startQuiz()" disabled>MULA KUIZ</button>
+  </div>
+</div>
+
 <!-- SKRIN KUIZ -->
 <div id="screenQuiz" class="card hidden">
   <div id="quizTop">
     <span id="studentInfo"></span>
+    <span id="violBadge" class="hidden">⚠ 0</span>
     <span id="timer">⏱ --:--</span>
   </div>
   <div class="q-progress"><span id="qNum">1</span> / <span id="qTotal">50</span></div>
@@ -104,24 +126,27 @@ input[type=text]:focus { border-color:#ffd166; }
 <script>
 // ================= KONFIGURASI =================
 const API_URL = "https://script.google.com/macros/s/AKfycbzDDIB0f-Q9G7I8q10_C1-ESpGwELGQqdC7B0h8Q83wf11nNwKyr54_H2AtlMkFOBEP6Q/exec";
-const TIME_LIMIT_MIN = 60;
-
-// Sheet default (kuiz Olahraga) — dipakai bila URL tiada ?sheet=
 const DEFAULT_SHEET = "https://docs.google.com/spreadsheets/d/1N0vBEqxCFG75nOKkTyJbO0WpdXFxTctyLrlwds3fe4U/edit";
-
-// Sheet link: dari ?sheet= di URL, kalau tiada guna default
 const SHEET_LINK = new URLSearchParams(location.search).get('sheet') || DEFAULT_SHEET;
+const HEARTBEAT_SEKONDA = 45;
 // ===============================================
 
-let student = null, questions = [], answers = {}, current = 0, timerInt = null, violationCount = 0, quizActive = false;
+let student = null, cfg = null, questions = [], answers = {}, current = 0;
+let timerInt = null, heartbeatInt = null, violationCount = 0, quizActive = false;
+let remainingSec = 0, devtoolsCooldown = 0;
+
+// Token sesi unik peranti
+const SESSION_TOKEN = Math.random().toString(36).substring(2) + Date.now().toString(36);
 
 function show(id) {
-  ['screenLogin','screenLoading','screenQuiz','screenResult'].forEach(s => document.getElementById(s).classList.add('hidden'));
+  ['screenLogin','screenLoading','screenHonor','screenQuiz','screenResult'].forEach(s => document.getElementById(s).classList.add('hidden'));
   document.getElementById(id).classList.remove('hidden');
 }
 
 function serverCall(payload, cb) {
   payload.sheet = SHEET_LINK;
+  payload.token = SESSION_TOKEN;
+  payload.user_agent = navigator.userAgent;
   fetch(API_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -145,50 +170,79 @@ function doLogin() {
   document.getElementById('loadingText').textContent = 'Menyemak maklumat pelajar...';
   serverCall({ action:'login', no_kp:ic }, res => {
     document.getElementById('btnLogin').disabled = false;
-    if (res.status === 'error') {
+    if (res.status === 'error' || res.status === 'fail' || res.status === 'done') {
       show('screenLogin');
-      document.getElementById('loginMsg').textContent = 'Ralat server: ' + res.message;
-      return;
-    }
-    if (res.status === 'done') {
-      show('screenLogin');
-      document.getElementById('loginMsg').textContent = 'Maaf ' + res.nama + ', anda telah pun mengambil kuiz ini.';
+      document.getElementById('loginMsg').textContent = res.message || 'No. KP tiada dalam senarai.';
       return;
     }
     if (res.status === 'success') {
       student = res;
+      cfg = res.konfig || { Nama_Subej:'Kuiz Online', Durasi_Minit:60, Jumlah_Soalan:50, Auto_Submit:true, Fullscreen:true, Honour_Code:true, Max_Pelanggaran:0, Shuffle_Pilihan:true };
+      document.getElementById('loginTitle').textContent = '🏃 ' + cfg.Nama_Subej;
       document.title = 'Kuiz - ' + student.nama;
+      remainingSec = res.durasi_detik || cfg.Durasi_Minit * 60;
       document.getElementById('loadingText').textContent = 'Menyiapkan soalan kuiz...';
       serverCall({ action:'getQuestions' }, qres => {
         if (qres.status === 'success') {
           questions = qres.data;
-          startQuiz();
+          document.getElementById('honorTitle').textContent = '📋 ' + cfg.Nama_Subej + ' — Pengesahan Integriti';
+          if (cfg.Honour_Code) show('screenHonor'); else startQuiz();
         } else {
           show('screenLogin');
           document.getElementById('loginMsg').textContent = 'Gagal memuatkan soalan: ' + (qres.message || '');
         }
       });
-    } else {
-      show('screenLogin');
-      document.getElementById('loginMsg').textContent = res.message || 'No. KP tiada dalam senarai.';
     }
   });
 }
 
+document.getElementById('honorCheck').addEventListener('change', function() {
+  document.getElementById('btnHonor').disabled = !this.checked;
+});
+
 function startQuiz() {
+  if (cfg.Fullscreen) {
+    const el = document.documentElement;
+    if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+  }
   quizActive = true;
+  document.body.classList.add('no-select');
   document.getElementById('studentInfo').textContent = student.nama + ' (' + student.kelas + ')';
   document.getElementById('qTotal').textContent = questions.length;
   buildPallete();
   renderQ();
   show('screenQuiz');
-  let left = TIME_LIMIT_MIN * 60;
-  timerInt = setInterval(() => {
-    left--;
-    const m = Math.floor(left/60), s = left%60;
-    document.getElementById('timer').textContent = '⏱ ' + String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
-    if (left <= 0) { clearInterval(timerInt); submitQuiz(true); }
-  }, 1000);
+  tickTimer();
+  timerInt = setInterval(tickTimer, 1000);
+  heartbeatInt = setInterval(serverHeartbeat, HEARTBEAT_SEKONDA * 1000);
+}
+
+// Timer lokal + sahkan dengan server setiap 45 saat
+function tickTimer() {
+  remainingSec--;
+  const m = Math.floor(remainingSec/60), s = remainingSec%60;
+  document.getElementById('timer').textContent = '⏱ ' + String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
+  if (remainingSec <= 0) {
+    clearInterval(timerInt);
+    if (cfg.Auto_Submit !== false) submitQuiz(true);
+  }
+}
+
+function serverHeartbeat() {
+  serverCall({ action:'heartbeat', no_kp:student.no_kp }, res => {
+    if (res.status === 'timeout') { clearInterval(timerInt); submitQuiz(true); return; }
+    if (res.status === 'fail') { // sesi diambil alih
+      quizActive = false;
+      clearInterval(timerInt); clearInterval(heartbeatInt);
+      alert('Sesi anda telah diambil alih di peranti lain. Kuiz ini tidak boleh diteruskan di peranti ini.');
+      location.reload();
+      return;
+    }
+    if (res.status === 'ok' && res.remaining_sec < remainingSec - HEARTBEAT_SEKONDA * 2) {
+      // Server lebih ketat (jam device dipesatkan) — ikut server
+      remainingSec = res.remaining_sec;
+    }
+  });
 }
 
 function buildPallete() {
@@ -202,13 +256,24 @@ function buildPallete() {
   });
 }
 
+// Shuffle susunan pilihan (kunci asal tetap direkod dalam answers)
+function shuffleKeys() {
+  const keys = ['A','B','C','D'];
+  for (let i = keys.length-1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i+1));
+    [keys[i], keys[j]] = [keys[j], keys[i]];
+  }
+  return keys;
+}
+
 function renderQ() {
   const q = questions[current];
   document.getElementById('qNum').textContent = current+1;
   document.getElementById('qText').textContent = q.soalan;
   const wrap = document.getElementById('optWrap');
   wrap.innerHTML = '';
-  ['A','B','C','D'].forEach(k => {
+  const order = cfg.Shuffle_Pilihan === false ? ['A','B','C','D'] : shuffleKeys();
+  order.forEach(k => {
     if (!q.options[k]) return;
     const btn = document.createElement('button');
     btn.className = 'opt' + (answers[q.id] === k ? ' selected' : '');
@@ -242,19 +307,89 @@ function move(dir) {
   renderQ();
 }
 
-// Anti-cheat: kesan pelajar meninggalkan tab/skrin
+// ==================== KESELAMATAN V11 ====================
+
+function registerViolation(msg) {
+  if (!quizActive) return;
+  violationCount++;
+  const badge = document.getElementById('violBadge');
+  badge.classList.remove('hidden');
+  badge.textContent = '⚠ ' + violationCount;
+  const w = document.getElementById('violationWarning');
+  w.textContent = '⚠ PERINGATAN ' + violationCount + ': ' + msg;
+  w.classList.add('show');
+  setTimeout(() => w.classList.remove('show'), 2500);
+  const max = parseInt(cfg.Max_Pelanggaran, 10) || 0;
+  if (max > 0 && violationCount >= max) {
+    alert('Pelanggaran telah mencapai had (' + max + '). Kuiz anda akan dihantar automatik.');
+    submitQuiz(true);
+  }
+}
+
+// 1) Tinggalkan tab / tukar tetingkap
 document.addEventListener('visibilitychange', () => {
-  if (quizActive && document.hidden) {
-    violationCount++;
-    const w = document.getElementById('violationWarning');
-    w.classList.add('show');
-    setTimeout(() => w.classList.remove('show'), 2500);
+  if (quizActive && document.hidden) registerViolation('Meninggalkan skrin kuiz tidak dibenarkan!');
+});
+
+// 2) Keluar fullscreen
+document.addEventListener('fullscreenchange', () => {
+  if (!quizActive) return;
+  if (!document.fullscreenElement && cfg.Fullscreen) {
+    registerViolation('Keluar dari mod fullscreen!');
+    document.documentElement.requestFullscreen().catch(() => {});
   }
 });
+
+// 3) Right-click / copy / cut / paste / selection / drag
+document.addEventListener('contextmenu', e => { if (quizActive) e.preventDefault(); });
+document.addEventListener('copy',  e => { if (quizActive) e.preventDefault(); });
+document.addEventListener('cut',   e => { if (quizActive) e.preventDefault(); });
+document.addEventListener('paste', e => { if (quizActive) e.preventDefault(); });
+document.addEventListener('selectstart', e => { if (quizActive) e.preventDefault(); });
+document.addEventListener('dragstart',   e => { if (quizActive) e.preventDefault(); });
+
+// 4) Shortcut keyboard dilarang
+document.addEventListener('keydown', e => {
+  if (!quizActive) return;
+  const k = e.key.toUpperCase();
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (e.key === 'F5' || e.key === 'F12' || (ctrl && e.shiftKey && ['I','J','C'].includes(k))) {
+    e.preventDefault(); registerViolation('Butiran papan kekunci dilarang!'); return;
+  }
+  if (e.key === 'PrintScreen') {
+    if (navigator.clipboard) navigator.clipboard.writeText('').catch(() => {});
+    registerViolation('Tangkapan skrin dilarang!'); return;
+  }
+  if (ctrl && ['C','X','V','A','P','S','U','R'].includes(k)) {
+    e.preventDefault(); registerViolation('Shortcut dilarang semasa kuiz!'); return;
+  }
+});
+
+// 5) Pengesanan DevTools (perbezaan saiz tetingkap)
+setInterval(() => {
+  if (!quizActive) return;
+  const now = Date.now();
+  if (now < devtoolsCooldown) return;
+  const wGap = window.outerWidth - window.innerWidth;
+  const hGap = window.outerHeight - window.innerHeight;
+  if (wGap > 200 || hGap > 200) {
+    devtoolsCooldown = now + 8000;
+    registerViolation('Alat pembangun (DevTools) dikesan!');
+  }
+}, 1000);
+
+// 6) Amaran sebelum tutup tab
+window.addEventListener('beforeunload', e => {
+  if (quizActive) { e.preventDefault(); e.returnValue = ''; }
+});
+// =========================================================
 
 function submitQuiz(auto) {
   quizActive = false;
   clearInterval(timerInt);
+  clearInterval(heartbeatInt);
+  document.body.classList.remove('no-select');
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if (!auto && !confirm('Hantar kuiz dan lihat keputusan?')) { quizActive = true; return; }
   show('screenLoading');
   document.getElementById('loadingText').textContent = 'Menyerahkan jawapan...';
@@ -268,8 +403,8 @@ function showResult(res) {
   document.getElementById('resultName').textContent = student.nama;
   document.getElementById('scoreBig').textContent = res.percent + '%';
   document.getElementById('scoreText').textContent = res.score + ' / ' + res.total;
-  const weight = (res.score / res.total * 30).toFixed(2);
-  document.getElementById('scoreWeight').textContent = weight + ' / 30';
+  const weight = res.weightage || (res.score / res.total * 30).toFixed(2);
+  document.getElementById('scoreWeight').textContent = weight + ' / ' + (res.wajaranPenuh || 30);
   document.getElementById('scoreViol').textContent = violationCount;
   const list = document.getElementById('reviewList');
   list.innerHTML = '<div class="score-row"><span>Soalan</span><b>Jawapan</b></div>';
