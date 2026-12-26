@@ -1,7 +1,8 @@
 <!-- generator.html — Pembina Soalan AI -->
-<!-- VERSON: PEMBINA V3 (Multi-Penyedia AI) -->
-<!-- V3: pilih penyedia — Gemini / OpenRouter / DeepSeek / Custom (OpenAI-compatible);
-     kalau Gemini gagal, tukar penyedia lain dalam dropdown -->
+<!-- VERSON: PEMBINA V3.1 (Multi-Penyedia + Proksi Apps Script) -->
+<!-- V3.1: kotak proksi Apps Script — elak "Failed to fetch" (CORS) untuk mana-mana penyedia;
+     kunci API transit melalui skrip sendiri, tidak disimpan -->
+<!-- V3: multi-penyedia (Gemini/OpenRouter/DeepSeek/Custom) -->
 <!-- V2: multi-jenis sekali gus, ID berurutan, salin ikut jenis -->
 <!DOCTYPE html>
 <html lang="ms">
@@ -51,6 +52,10 @@ a { color:#ffd166; }
 .cfgTable .idrange { color:#06d6a0; font-size:.75rem; }
 .hidden { display:none !important; }
 .sheetname { color:#ffd166; font-size:.72rem; }
+.proxyBox { display:flex; gap:8px; align-items:center; cursor:pointer; margin-top:14px;
+  background:rgba(255,209,102,.06); border:1px solid #333954; border-radius:8px; padding:10px 12px; }
+.proxyBox input { width:16px; height:16px; cursor:pointer; }
+.proxyBox span { color:#e8e9ef; font-size:.82rem; }
 </style>
 </head>
 <body>
@@ -87,8 +92,15 @@ a { color:#ffd166; }
     <div id="customUrlBox" class="hidden">
       <label>URL Asas (OpenAI-compatible, tanpa /chat/completions)</label>
       <input type="text" id="baseUrl" placeholder="https://api.groq.com/openai/v1">
-      <div class="hint">Contoh: Groq = https://api.groq.com/openai/v1 | Ollama tempatan = http://localhost:11434/v1 | Together = https://api.together.xyz/v1</div>
+      <div class="hint">Contoh: Groq = https://api.groq.com/openai/v1 | Ollama tempatan = http://localhost:11434/v1 | Together = https://api.together.xyz/v1 | Rootsys = https://rootsys.cloud/v1</div>
     </div>
+    <label class="proxyBox">
+      <input type="checkbox" id="proxyOn" checked onchange="saveKey()">
+      <span>🌐 Lalui Proksi Apps Script — AKTIFKAN jika dapat "Failed to fetch" (elak masalah CORS untuk mana-mana penyedia)</span>
+    </label>
+    <label>URL API Sistem Kuiz (/exec)</label>
+    <input type="text" id="apiUrl" value="https://script.google.com/macros/s/AKfycbzDDIB0f-Q9G7I8q10_C1-ESpGwELGQqdC7B0h8Q83wf11nNwKyr54_H2AtlMkFOBEP6Q/exec">
+    <div class="hint">Proksi memerlukan Code.gs V15.1 (tindakan 'ai') dan deployment versi terkini.</div>
     <button class="btn secondary" onclick="saveKey()">SIMPAN KONFIGURASI</button>
     <div id="keyStatus" class="status"></div>
   </div>
@@ -195,28 +207,28 @@ const PROVIDERS = {
     label: 'Google Gemini (AI Studio)',
     defaultModel: 'gemini-2.0-flash',
     models: ['gemini-2.0-flash','gemini-2.5-flash','gemini-2.5-pro'],
-    keyHint: 'Kunci mesti bermula AIza... — dapatkan di aistudio.google.com/apikey (tekan "Get API key" → Create API key, BUKAN kunci OAuth "AQ...").',
+    keyHint: 'Kunci mesti bermula AIza... — dapatkan di aistudio.google.com/apikey (Get API key → Create API key; BUKAN kunci OAuth "AQ...").',
     customUrl: false
   },
   openrouter: {
     label: 'OpenRouter (DeepSeek/Qwen/Llama/GPT...)',
     defaultModel: 'deepseek/deepseek-chat-v3-0324:free',
     models: ['deepseek/deepseek-chat-v3-0324:free','meta-llama/llama-3.3-70b-instruct:free','google/gemini-2.0-flash-exp:free','qwen/qwen-2.5-72b-instruct'],
-    keyHint: 'Satu kunci, banyak model. Dapatkan di openrouter.ai/keys (bermula sk-or-v1-...). Kunci percuma boleh guna model berlabel :free.',
+    keyHint: 'Satu kunci, banyak model. Dapatkan di openrouter.ai/keys (bermula sk-or-v1-...). Model berlabel :free adalah percuma.',
     customUrl: false
   },
   deepseek: {
     label: 'DeepSeek (terus)',
     defaultModel: 'deepseek-chat',
     models: ['deepseek-chat','deepseek-reasoner'],
-    keyHint: 'Dapatkan di platform.deepseek.com/api_keys (bermula sk-...). Caj mengikut penggunaan (murah).',
+    keyHint: 'Dapatkan di platform.deepseek.com/api_keys (bermula sk-...).',
     customUrl: false
   },
   custom: {
     label: 'Custom (OpenAI-compatible)',
     defaultModel: '',
     models: [],
-    keyHint: 'Sesuai untuk Groq, Together, Ollama tempatan, GLM, atau mana-mana API serasi OpenAI.',
+    keyHint: 'Sesuai untuk Rootsys, Groq, Together, Ollama tempatan, GLM, atau mana-mana API serasi OpenAI. Guna PROKSI jika "Failed to fetch".',
     customUrl: true
   }
 };
@@ -232,6 +244,8 @@ function onProviderChange() {
   const saved = JSON.parse(localStorage.getItem('ai_cfg') || '{}');
   document.getElementById('apiKey').value = saved['key_'+p] || '';
   if (conf.customUrl) document.getElementById('baseUrl').value = saved['url_'+p] || '';
+  if (saved['model_'+p]) document.getElementById('model').value = saved['model_'+p];
+  if (saved['proxy'] !== undefined) document.getElementById('proxyOn').checked = saved['proxy'];
 }
 
 function saveKey() {
@@ -240,8 +254,10 @@ function saveKey() {
   saved['key_'+p] = document.getElementById('apiKey').value.trim();
   saved['model_'+p] = document.getElementById('model').value.trim();
   if (PROVIDERS[p].customUrl) saved['url_'+p] = document.getElementById('baseUrl').value.trim();
+  saved['proxy'] = document.getElementById('proxyOn').checked;
   localStorage.setItem('ai_cfg', JSON.stringify(saved));
   localStorage.setItem('provider', p);
+  localStorage.setItem('api_url', document.getElementById('apiUrl').value.trim());
   const s = document.getElementById('keyStatus');
   s.textContent = '✓ Konfigurasi penyedia ' + PROVIDERS[p].label + ' disimpan.';
   s.className = 'status ok';
@@ -253,10 +269,12 @@ function saveKey() {
   document.getElementById('provider').value = p;
   onProviderChange();
   const saved = JSON.parse(localStorage.getItem('ai_cfg') || '{}');
-  if (saved['model_'+p]) document.getElementById('model').value = saved['model_'+p];
+  const apiUrl = localStorage.getItem('api_url');
+  if (apiUrl) document.getElementById('apiUrl').value = apiUrl;
+  if (saved['proxy'] !== undefined) document.getElementById('proxyOn').checked = saved['proxy'];
 })();
 
-// ================== PANGGILAN AI (multi-penyedia) ==================
+// ================== PANGGILAN AI (multi-penyedia + proksi) ==================
 async function callAI(prompt) {
   const p = document.getElementById('provider').value;
   const key = document.getElementById('apiKey').value.trim();
@@ -264,33 +282,35 @@ async function callAI(prompt) {
   if (!key) throw new Error('Kunci API belum diisi.');
   if (!model) throw new Error('Model belum diisi.');
 
-  if (p === 'gemini') {
-    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + key, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.7, maxOutputTokens: 8192 }
-      })
-    });
-    const data = await res.json();
-    if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
-    return ((data.candidates && data.candidates[0] && data.candidates[0].content &&
-             data.candidates[0].content.parts.map(x => x.text).join('')) || '');
-  }
-
-  // OpenAI-compatible: OpenRouter / DeepSeek / Custom
-  let baseUrl;
-  if (p === 'openrouter') baseUrl = 'https://openrouter.ai/api/v1';
+  // Tentukan URL asas penyedia
+  let baseUrl = '';
+  if (p === 'gemini') baseUrl = 'https://generativelanguage.googleapis.com/v1beta/openai';
+  else if (p === 'openrouter') baseUrl = 'https://openrouter.ai/api/v1';
   else if (p === 'deepseek') baseUrl = 'https://api.deepseek.com/v1';
   else {
     baseUrl = document.getElementById('baseUrl').value.trim().replace(/\/+$/, '');
     if (!baseUrl) throw new Error('URL Asas belum diisi untuk penyedia Custom.');
   }
 
+  // ===== MOD PROKSI (V3.1): melalui Apps Script — elak CORS =====
+  if (document.getElementById('proxyOn').checked) {
+    const api = document.getElementById('apiUrl').value.trim();
+    if (!api) throw new Error('URL API sistem kuiz belum diisi.');
+    const res = await fetch(api, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'ai', ai: { url: baseUrl, key: key, model: model, prompt: prompt } }),
+      redirect: 'follow'
+    });
+    const data = await res.json();
+    if (data.status !== 'success') throw new Error(data.message || 'Proksi gagal');
+    return data.content || '';
+  }
+
+  // ===== MOD TERUS (tanpa proksi) =====
+  // Semua penyedia termasuk Gemini digunakan melalui antara muka serasi OpenAI
   const headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key };
   if (p === 'openrouter') headers['HTTP-Referer'] = location.origin;
-
   const res = await fetch(baseUrl + '/chat/completions', {
     method: 'POST',
     headers: headers,
@@ -381,7 +401,8 @@ async function generate() {
   results = {};
 
   const providerName = PROVIDERS[document.getElementById('provider').value].label;
-  s.textContent = '⏳ Menghantar ' + plan.length + ' permintaan ke ' + providerName + ' secara selari...';
+  const viaProxy = document.getElementById('proxyOn').checked ? ' (melalui proksi Apps Script)' : '';
+  s.textContent = '⏳ Menghantar ' + plan.length + ' permintaan ke ' + providerName + viaProxy + ' secara selari...';
   s.className = 'status';
 
   const tasks = plan.map(p => {
@@ -413,7 +434,8 @@ async function generate() {
       (allWarnings.length ? '\n⚠ ' + allWarnings.join('\n⚠ ') : '');
     s.className = 'status ' + (failures.length ? 'err' : 'ok');
   } else {
-    s.textContent = '❌ Semua permintaan gagal.\n' + failures.join('\n') + '\n\nTips: semak format kunci API (Gemini mesti AIza...), kuota percuma, atau tukar penyedia di dropdown atas.';
+    s.textContent = '❌ Semua permintaan gagal.\n' + failures.join('\n') +
+      '\n\nTips: (1) pastikan kotak PROKSI ditanda jika "Failed to fetch"; (2) semak Code.gs V15.1 telah di-Deploy New version; (3) semak kunci API valid.';
     s.className = 'status err';
   }
   btn.disabled = false;
